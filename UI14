@@ -15,9 +15,9 @@ local function GetSafeParent()
     return CoreGui
 end
 
-local OldGui = GetSafeParent():FindFirstChild("LeMOON_Klax_UI_v2")
+local OldGui = GetSafeParent():FindFirstChild("Lemonchity_UI_v2")
 if OldGui then OldGui:Destroy() end
-local OldEsp = GetSafeParent():FindFirstChild("LeMOON_WorldESP")
+local OldEsp = GetSafeParent():FindFirstChild("Lemonchity_WorldESP")
 if OldEsp then OldEsp:Destroy() end
 
 local Library = {
