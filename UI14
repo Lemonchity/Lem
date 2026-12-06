@@ -1,7 +1,3 @@
--- ============================================================================
--- LeMOON / Klax-Style UI Library (Loadstring Module + Keybind Modes + Fixed Box ESP)
--- ============================================================================
-
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -23,10 +19,6 @@ local OldGui = GetSafeParent():FindFirstChild("LeMOON_Klax_UI_v2")
 if OldGui then OldGui:Destroy() end
 local OldEsp = GetSafeParent():FindFirstChild("LeMOON_WorldESP")
 if OldEsp then OldEsp:Destroy() end
-
--- ============================================================================
--- ГЛОБАЛЬНЫЕ ТАБЛИЦЫ И СИНТАКСИС
--- ============================================================================
 
 local Library = {
     Flags = {},
@@ -139,12 +131,8 @@ local function MakeDraggable(dragHandle, targetFrame)
     end)
 end
 
--- ============================================================================
--- ROOT GUI & СИСТЕМА НОТИФИКАЦИЙ
--- ============================================================================
-
 local RootGui = Instance.new("ScreenGui")
-RootGui.Name = "LeMOON_Klax_UI_v2"
+RootGui.Name = "LemonchityUI_v2"
 RootGui.ResetOnSpawn = false
 RootGui.IgnoreGuiInset = true
 RootGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
@@ -265,10 +253,6 @@ function Library:Notify(options)
     end)
 end
 
--- ============================================================================
--- WATERMARK
--- ============================================================================
-
 function Library:CreateWatermark(options)
     options = options or {}
     local wmFrame = Instance.new("Frame")
@@ -330,10 +314,6 @@ function Library:CreateWatermark(options)
 
     return wmObj
 end
-
--- ============================================================================
--- JSON CONFIG SYSTEM
--- ============================================================================
 
 local function EnsureConfigFolder()
     if isfolder and makefolder and not isfolder(Library.ConfigFolder) then
@@ -423,10 +403,6 @@ function Library:GetConfigList()
     return list
 end
 
--- ============================================================================
--- POPUP ДЛЯ KEYBIND MODE (Toggle / Hold / Always On)
--- ============================================================================
-
 local ActiveKeybindModePopup = nil
 
 local function OpenKeybindModePopup(anchorButton, currentMode, onModeSelected)
@@ -481,10 +457,6 @@ local function OpenKeybindModePopup(anchorButton, currentMode, onModeSelected)
         end)
     end
 end
-
--- ============================================================================
--- 2D COLORPICKER + HEX
--- ============================================================================
 
 local ActivePickerPopup = nil
 
@@ -673,10 +645,6 @@ local function OpenColorPickerPopup(anchorButton, defaultColor, onColorChanged)
         ActivePickerPopup = nil
     end)
 end
-
--- ============================================================================
--- ОКНО: Create:Window -> TABS -> PAGES
--- ============================================================================
 
 function Create:Window(options)
     options = options or {}
@@ -1124,10 +1092,6 @@ function Create:Window(options)
 
     return WindowObj
 end
-
--- ============================================================================
--- КОМПОНЕНТЫ UI (С ШЕСТЕРЁНКОЙ ДЛЯ KEYBIND: Toggle / Hold / Always On)
--- ============================================================================
 
 function Create:Toggle(section, options)
     options = options or {}
@@ -1750,10 +1714,6 @@ function Add:Label(section, text)
     return lbl
 end
 
--- ============================================================================
--- ВКЛАДКА КОНФИГОВ И ТЕМЫ: Library.Addconftab(Window)
--- ============================================================================
-
 function Library.Addconftab(window)
     window = window or Library.ActiveWindow
     local SettingsTab = window:Tab({ Name = "Settings" })
@@ -1851,10 +1811,6 @@ function Library.Addconftab(window)
 
     return SettingsTab
 end
-
--- ============================================================================
--- ПОЛНОЦЕННЫЙ МОДУЛЬ ESP + 3D ESP PREVIEW: Esp:TabESP(Window) / Window:Esp()
--- ============================================================================
 
 local R15_Bones = {
     {"Head", "UpperTorso"}, {"UpperTorso", "LowerTorso"},
@@ -1975,7 +1931,6 @@ function Esp:TabESP(window, tabTitle)
         end
     end)
 
-    -- Разделённые контейнеры для 3D Preview (чтобы чёрный контур не перекрывал цветной)
     local P_Outer = Instance.new("Frame")
     P_Outer.Size = UDim2.fromOffset(115, 200)
     P_Outer.Position = UDim2.new(0.5, -57, 0.5, -95)
@@ -2103,7 +2058,6 @@ function Esp:TabESP(window, tabTitle)
         holder.Visible = false
         holder.Parent = EspWorldOverlay
 
-        -- Внешний чёрный контур на отдельном Frame (чтобы не конфликтовал с цветным)
         local outerFrame = Instance.new("Frame")
         outerFrame.Name = "OuterOutline"
         outerFrame.Size = UDim2.fromScale(1, 1)
@@ -2118,7 +2072,6 @@ function Esp:TabESP(window, tabTitle)
         strokeOuter.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
         strokeOuter.Parent = outerFrame
 
-        -- Внутренний бокс с заливкой и цветным контуром
         local boxFrame = Instance.new("Frame")
         boxFrame.Name = "InnerBox"
         boxFrame.Size = UDim2.fromScale(1, 1)
