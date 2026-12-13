@@ -1,7 +1,8 @@
 --[[
-    Lemonchity UI Library (Neverlose Style) - FIXED & MERGED EDITION
+    Lemonchity UI Library (Neverlose Style) - FULL MERGED EDITION
     Font: Enum.Font.Arcade
-    Includes: Closable KeySystem, Smooth Post-Key Reveal, Active-Only Inertial Drag (with Rotation=0 fix),
+    Includes: Live Key Expiration Timer (HH.MM format, e.g. Till: 23.45), Closable KeySystem,
+              Smooth Post-Key Reveal, Active-Only Inertial Drag (Rotation=0 fix),
               Fixed Scroll Clipping, Multi-Dropdown with Limit, Full Working Drawing ESP + 3D Avatar Preview,
               JSON Configs, Typewriter Notifications, Mobile Button & New Year Cursor Snow.
 ]]
@@ -32,12 +33,16 @@ local Library = {
     },
     Font = Enum.Font.Arcade,
     Keybind = Enum.KeyCode.RightControl,
-    Visible = true,
+    Visible = false,
+    Unlocked = true,
+    KeyExpireHours = 24,
+    KeyExpireTimestamp = nil,
     SnowEnabled = true,
     ConfigFolder = "LemonchityConfigs",
     Connections = {},
     ActiveNotifications = {},
-    ESPObjects = {}
+    ESPObjects = {},
+    OnUnlockCallbacks = {}
 }
 
 local function Create(class, props)
@@ -83,7 +88,7 @@ local function ApplySnakeStroke(parent, thickness)
     return stroke, gradient
 end
 
--- Плавный Drag с жестким обнулением Rotation (чтобы не ломался ClipsDescendants при скролле)
+-- Плавный Drag с жестким обнулением Rotation
 local function MakeDraggable(frame, dragHandle)
     local dragging = false
     local dragStart, startPos
@@ -159,7 +164,7 @@ if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("Player
 local function StartCursorSnow()
     local lastSpawn = 0
     local conn = RunService.RenderStepped:Connect(function()
-        if not Library.SnowEnabled or not Library.Visible then return end
+        if not Library.Unlocked or not Library.SnowEnabled or not Library.Visible then return end
         if tick() - lastSpawn < 0.045 then return end
         lastSpawn = tick()
 
@@ -334,7 +339,7 @@ function Library:LoadConfig(name)
 end
 
 -- ==========================================
--- РАБОЧИЙ ДВИЖОК ESP (Drawing API)
+-- РАБОЧИЙ ДВИЖОК ESP (Drawing API + Arcade Style)
 -- ==========================================
 local function GetFlag(name, default)
     if Library.Flags[name] ~= nil then
@@ -353,6 +358,9 @@ local function CreateESPForPlayer(plr)
         HealthBg = Drawing.new("Square"),
         HealthBar = Drawing.new("Square"),
         HealthText = Drawing.new("Text"),
+        NicknameText = Drawing.new("Text"),
+        ItemText = Drawing.new("Text"),
+        CornerOutlines = {},
         Corners = {},
         Skeleton = {}
     }
@@ -374,11 +382,31 @@ local function CreateESPForPlayer(plr)
 
     esp.HealthBar.Filled = true
 
+    local drawFont = (Drawing.Fonts and Drawing.Fonts.Monospace) or 2
+
     esp.HealthText.Size = 13
+    esp.HealthText.Font = drawFont
     esp.HealthText.Outline = true
     esp.HealthText.Color = Color3.new(1, 1, 1)
 
+    esp.NicknameText.Size = 14
+    esp.NicknameText.Font = drawFont
+    esp.NicknameText.Center = true
+    esp.NicknameText.Outline = true
+    esp.NicknameText.Color = Color3.new(1, 1, 1)
+
+    esp.ItemText.Size = 13
+    esp.ItemText.Font = drawFont
+    esp.ItemText.Center = true
+    esp.ItemText.Outline = true
+    esp.ItemText.Color = Color3.fromRGB(200, 210, 230)
+
     for i = 1, 8 do
+        local outLine = Drawing.new("Line")
+        outLine.Thickness = 3.5
+        outLine.Color = Color3.new(0, 0, 0)
+        esp.CornerOutlines[i] = outLine
+
         local line = Drawing.new("Line")
         line.Thickness = 1.5
         esp.Corners[i] = line
@@ -404,6 +432,9 @@ local function RemoveESPForPlayer(plr)
         esp.HealthBg:Remove()
         esp.HealthBar:Remove()
         esp.HealthText:Remove()
+        esp.NicknameText:Remove()
+        esp.ItemText:Remove()
+        for _, l in pairs(esp.CornerOutlines) do l:Remove() end
         for _, l in pairs(esp.Corners) do l:Remove() end
         for _, l in pairs(esp.Skeleton) do l:Remove() end
     end)
@@ -418,6 +449,9 @@ local function HideESP(esp)
     esp.HealthBg.Visible = false
     esp.HealthBar.Visible = false
     esp.HealthText.Visible = false
+    esp.NicknameText.Visible = false
+    esp.ItemText.Visible = false
+    for _, l in pairs(esp.CornerOutlines) do l.Visible = false end
     for _, l in pairs(esp.Corners) do l.Visible = false end
     for _, l in pairs(esp.Skeleton) do l.Visible = false end
 end
@@ -436,6 +470,11 @@ Players.PlayerRemoving:Connect(RemoveESPForPlayer)
 
 local espConn = RunService.RenderStepped:Connect(function()
     if not Drawing then return end
+    if not Library.Unlocked then
+        for _, esp in pairs(Library.ESPObjects) do HideESP(esp) end
+        return
+    end
+
     Camera = workspace.CurrentCamera
     if not Camera then return end
 
@@ -444,6 +483,10 @@ local espConn = RunService.RenderStepped:Connect(function()
     local boxStyle = GetFlag("ESP_BoxStyle", "Full Box")
     local boxOutline = GetFlag("ESP_Outline", true)
     local boxFilled = GetFlag("ESP_Filled", false)
+    local nickEnabled = GetFlag("ESP_Nickname", false)
+    local nickColor = GetFlag("ESP_NicknameColor", Color3.fromRGB(255, 255, 255))
+    local itemEnabled = GetFlag("ESP_Item", false)
+    local itemColor = GetFlag("ESP_ItemColor", Color3.fromRGB(180, 210, 255))
     local tracerEnabled = GetFlag("ESP_Tracer", false)
     local tracerColor = GetFlag("ESP_TracerColor", Color3.fromRGB(65, 130, 255))
     local tracerOrigin = GetFlag("ESP_TracerOrigin", "Bottom")
@@ -486,7 +529,10 @@ local espConn = RunService.RenderStepped:Connect(function()
 
         if boxEnabled then
             if boxStyle == "Full Box" then
-                for _, l in pairs(esp.Corners) do l.Visible = false end
+                for i = 1, 8 do
+                    esp.Corners[i].Visible = false
+                    esp.CornerOutlines[i].Visible = false
+                end
                 esp.Box.Visible = true
                 esp.Box.Size = Vector2.new(w, h)
                 esp.Box.Position = Vector2.new(x, y)
@@ -510,6 +556,10 @@ local espConn = RunService.RenderStepped:Connect(function()
                     {Vector2.new(x + w, y + h), Vector2.new(x + w, y + h - cLen)}
                 }
                 for i, pair in ipairs(pts) do
+                    esp.CornerOutlines[i].Visible = boxOutline
+                    esp.CornerOutlines[i].From = pair[1]
+                    esp.CornerOutlines[i].To = pair[2]
+
                     esp.Corners[i].Visible = true
                     esp.Corners[i].From = pair[1]
                     esp.Corners[i].To = pair[2]
@@ -525,7 +575,29 @@ local espConn = RunService.RenderStepped:Connect(function()
             esp.Box.Visible = false
             esp.BoxOutline.Visible = false
             esp.BoxFill.Visible = false
-            for _, l in pairs(esp.Corners) do l.Visible = false end
+            for i = 1, 8 do
+                esp.Corners[i].Visible = false
+                esp.CornerOutlines[i].Visible = false
+            end
+        end
+
+        if nickEnabled then
+            esp.NicknameText.Visible = true
+            esp.NicknameText.Text = plr.DisplayName or plr.Name
+            esp.NicknameText.Color = nickColor
+            esp.NicknameText.Position = Vector2.new(x + w / 2, y - 16)
+        else
+            esp.NicknameText.Visible = false
+        end
+
+        if itemEnabled then
+            local tool = char:FindFirstChildOfClass("Tool")
+            esp.ItemText.Visible = true
+            esp.ItemText.Text = tool and ("[" .. tool.Name .. "]") or "[None]"
+            esp.ItemText.Color = itemColor
+            esp.ItemText.Position = Vector2.new(x + w / 2, y + h + 3)
+        else
+            esp.ItemText.Visible = false
         end
 
         if tracerEnabled then
@@ -607,12 +679,17 @@ function CreateAPI:keysystem(opts)
     local hours = opts.Hours or 24
     local onSuccess = opts.Callback or function() end
 
+    Library.Unlocked = false
+    Library.Visible = false
+    Library.KeyExpireHours = hours
+
     local KeyFrame = Create("Frame", {
         Parent = ScreenGui,
         Size = UDim2.new(0, 0, 0, 0),
         Position = UDim2.new(0.5, -180, 0.5, -105),
         BackgroundColor3 = Library.Theme.Background,
-        ClipsDescendants = true
+        ClipsDescendants = true,
+        ZIndex = 200
     })
     Create("UICorner", {Parent = KeyFrame, CornerRadius = UDim.new(0, 8)})
     ApplySnakeStroke(KeyFrame, 2)
@@ -707,7 +784,8 @@ function CreateAPI:keysystem(opts)
 
     CheckBtn.MouseButton1Click:Connect(function()
         if InputBox.Text == validKey then
-            Library.KeyExpireHours = hours
+            -- Фиксируем точное время окончания действия ключа (в секундах с текущего момента)
+            Library.KeyExpireTimestamp = os.time() + math.floor(hours * 3600)
             Library:Notify({Title = "Success", Text = "Key accepted! Valid for " .. hours .. "h", Duration = 3})
             Tween(KeyFrame, {0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In}, {
                 Size = UDim2.new(0, 0, 0, 0),
@@ -715,6 +793,12 @@ function CreateAPI:keysystem(opts)
             })
             task.wait(0.32)
             KeyFrame:Destroy()
+
+            Library.Unlocked = true
+            Library.Visible = true
+            for _, cb in ipairs(Library.OnUnlockCallbacks) do
+                task.spawn(cb)
+            end
             onSuccess()
         else
             Library:Notify({Title = "Error", Text = "Invalid Key!", Duration = 2.5})
@@ -730,29 +814,34 @@ function CreateAPI:Window(opts)
     local mobileIcon = opts.MobileIcon or "rbxassetid://7733960981"
     Library.Keybind = opts.Keybind or Enum.KeyCode.RightControl
 
+    -- Если ключ не использовался, стартуем отсчет с момента запуска окна
+    if not Library.KeyExpireTimestamp then
+        Library.KeyExpireTimestamp = os.time() + math.floor((Library.KeyExpireHours or 24) * 3600)
+    end
+
     local MobileBtn = Create("ImageButton", {
         Parent = ScreenGui,
         Size = UDim2.new(0, 0, 0, 0),
         Position = UDim2.new(0.02, 0, 0.45, 0),
         BackgroundColor3 = Library.Theme.Background,
-        Image = mobileIcon
+        Image = mobileIcon,
+        Visible = false
     })
     Create("UICorner", {Parent = MobileBtn, CornerRadius = UDim.new(1, 0)})
     ApplySnakeStroke(MobileBtn, 1.5)
     MakeDraggable(MobileBtn, MobileBtn)
-    Tween(MobileBtn, {0.4, Enum.EasingStyle.Back}, {Size = UDim2.new(0, 44, 0, 44)})
 
     local Watermark = Create("Frame", {
         Parent = ScreenGui,
         Position = UDim2.new(0.015, 0, 0.02, 0),
         Size = UDim2.new(0, 0, 0, 30),
         BackgroundColor3 = Library.Theme.Background,
-        ClipsDescendants = true
+        ClipsDescendants = true,
+        Visible = false
     })
     Create("UICorner", {Parent = Watermark, CornerRadius = UDim.new(0, 6)})
     ApplySnakeStroke(Watermark, 1.5)
     MakeDraggable(Watermark, Watermark)
-    Tween(Watermark, {0.45, Enum.EasingStyle.Back}, {Size = UDim2.new(0, 230, 0, 30)})
 
     Create("ImageLabel", {
         Parent = Watermark,
@@ -779,15 +868,31 @@ function CreateAPI:Window(opts)
         Position = UDim2.new(0.5, -370, 0.5, -250),
         BackgroundColor3 = Library.Theme.Background,
         BackgroundTransparency = 0.2,
-        ClipsDescendants = true
+        ClipsDescendants = true,
+        Visible = false
     })
     Create("UICorner", {Parent = Main, CornerRadius = UDim.new(0, 8)})
     ApplySnakeStroke(Main, 2)
 
-    Tween(Main, {0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out}, {
-        Size = UDim2.new(0, 740, 0, 500),
-        BackgroundTransparency = 0
-    })
+    local function RevealWindow()
+        Library.Visible = true
+        MobileBtn.Visible = true
+        Watermark.Visible = true
+        Main.Visible = true
+        Main.Rotation = 0
+        Tween(MobileBtn, {0.4, Enum.EasingStyle.Back}, {Size = UDim2.new(0, 44, 0, 44)})
+        Tween(Watermark, {0.45, Enum.EasingStyle.Back}, {Size = UDim2.new(0, 230, 0, 30)})
+        Tween(Main, {0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out}, {
+            Size = UDim2.new(0, 740, 0, 500),
+            BackgroundTransparency = 0
+        })
+    end
+
+    if Library.Unlocked then
+        RevealWindow()
+    else
+        table.insert(Library.OnUnlockCallbacks, RevealWindow)
+    end
 
     local CenterGlow = Create("ImageLabel", {
         Parent = Main,
@@ -850,6 +955,7 @@ function CreateAPI:Window(opts)
     })
     Create("UIListLayout", {Parent = TabList, Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder})
 
+    -- Профиль игрока внизу слева с отсчётом валидности ключа (формат Till: 23.45)
     local ProfileFrame = Create("Frame", {
         Parent = Sidebar,
         Position = UDim2.new(0, 10, 1, -54),
@@ -876,17 +982,39 @@ function CreateAPI:Window(opts)
         TextSize = 13,
         TextXAlignment = Enum.TextXAlignment.Left
     })
-    Create("TextLabel", {
+    local TillLbl = Create("TextLabel", {
         Parent = ProfileFrame,
         Position = UDim2.new(0, 44, 0, 21),
         Size = UDim2.new(1, -44, 0, 16),
         BackgroundTransparency = 1,
         Font = Library.Font,
-        Text = "Till: " .. tostring(Library.KeyExpireHours or 24) .. "h left",
+        Text = "Till: 23.59",
         TextColor3 = Library.Theme.Accent,
         TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left
     })
+
+    -- Живой цикл отсчета оставшихся часов и минут (формат: Till: 23.45)
+    task.spawn(function()
+        while Main and Main.Parent do
+            if Library.KeyExpireTimestamp then
+                local remaining = math.max(0, Library.KeyExpireTimestamp - os.time())
+                local hrs = math.floor(remaining / 3600)
+                local mins = math.floor((remaining % 3600) / 60)
+                TillLbl.Text = string.format("Till: %02d.%02d", hrs, mins)
+
+                if remaining <= 0 and Library.Unlocked then
+                    Library.Unlocked = false
+                    Library.Visible = false
+                    Main.Visible = false
+                    Watermark.Visible = false
+                    MobileBtn.Visible = false
+                    Library:Notify({Title = "Key Expired", Text = "Your license key time has ended!", Duration = 5})
+                end
+            end
+            task.wait(1)
+        end
+    end)
 
     local TopBar = Create("Frame", {
         Parent = Main,
@@ -920,6 +1048,7 @@ function CreateAPI:Window(opts)
     })
 
     local function ToggleUI()
+        if not Library.Unlocked then return end
         Library.Visible = not Library.Visible
         if Library.Visible then
             Main.Visible = true
@@ -1379,7 +1508,6 @@ function CreateAPI:Window(opts)
                 return SliderObj
             end
 
-            -- Dropdown с поддержкой Multi = true и Limit = N
             function SectionAPI:Dropdown(opts)
                 opts = opts or {}
                 local flag = opts.Flag or opts.Name
@@ -1649,7 +1777,7 @@ function CreateAPI:Window(opts)
         return TabObj
     end
 
-    -- Вкладка ESP с реальным рабочим ESP и 3D-превью аватара
+    -- Вкладка ESP с центрированным 3D-аватаром, Corners, Outline, Nickname & Item ESP
     function WindowObj:TabESP(opts)
         opts = opts or {}
         local tab = WindowObj:Tab({Name = opts.Name or "Visuals ESP", Icon = opts.Icon})
@@ -1658,9 +1786,15 @@ function CreateAPI:Window(opts)
         local Sec = page.Left:Section("ESP Settings")
         local BoxTog = Sec:Toggle({Name = "Box ESP", Flag = "ESP_Box", Default = true})
         BoxTog:Colorpicker({Flag = "ESP_BoxColor", Default = Color3.fromRGB(255, 65, 85)})
-        Sec:Dropdown({Name = "Box Style", Flag = "ESP_BoxStyle", Options = {"Full Box", "Corners"}, Default = "Full Box"})
-        Sec:Toggle({Name = "Box Outline", Flag = "ESP_Outline", Default = true})
+        local BoxStyleDrop = Sec:Dropdown({Name = "Box Style", Flag = "ESP_BoxStyle", Options = {"Full Box", "Corners"}, Default = "Full Box"})
+        local BoxOutlineTog = Sec:Toggle({Name = "Box Outline", Flag = "ESP_Outline", Default = true})
         local BoxFilled = Sec:Toggle({Name = "Box Filled (Glow)", Flag = "ESP_Filled", Default = true})
+
+        local NickTog = Sec:Toggle({Name = "Nickname ESP", Flag = "ESP_Nickname", Default = true})
+        NickTog:Colorpicker({Flag = "ESP_NicknameColor", Default = Color3.fromRGB(255, 255, 255)})
+
+        local ItemTog = Sec:Toggle({Name = "Item ESP", Flag = "ESP_Item", Default = true})
+        ItemTog:Colorpicker({Flag = "ESP_ItemColor", Default = Color3.fromRGB(180, 210, 255)})
 
         local TracerTog = Sec:Toggle({Name = "Tracer ESP", Flag = "ESP_Tracer", Default = true})
         TracerTog:Colorpicker({Flag = "ESP_TracerColor", Default = Color3.fromRGB(65, 130, 255)})
@@ -1675,7 +1809,7 @@ function CreateAPI:Window(opts)
         local PreviewSec = page.Right:Section("3D Avatar Preview")
         local Viewport = Create("ViewportFrame", {
             Parent = PreviewSec.Frame,
-            Size = UDim2.new(1, 0, 0, 340),
+            Size = UDim2.new(1, 0, 0, 355),
             BackgroundColor3 = Library.Theme.Background
         })
         Create("UICorner", {Parent = Viewport, CornerRadius = UDim.new(0, 6)})
@@ -1691,61 +1825,175 @@ function CreateAPI:Window(opts)
             end)
             if ok and char then
                 char.Parent = WorldModel
+                local hrp = char:FindFirstChild("HumanoidRootPart")
                 char:PivotTo(CFrame.new(0, 0, 0) * CFrame.Angles(0, math.rad(180), 0))
-                Cam.CFrame = CFrame.new(Vector3.new(0, 2.5, 6.2), Vector3.new(0, 2.2, 0))
+                local centerPos = hrp and hrp.Position or Vector3.new(0, 3, 0)
+                Cam.CFrame = CFrame.new(centerPos + Vector3.new(0, 0.2, 6.8), centerPos)
             end
         end)
 
-        local PreviewBox = Create("Frame", {
+        local BoxContainer = Create("Frame", {
             Parent = Viewport,
-            Position = UDim2.new(0.28, 0, 0.14, 0),
-            Size = UDim2.new(0.44, 0, 0.72, 0),
-            BackgroundColor3 = Color3.fromRGB(255, 65, 85),
-            BackgroundTransparency = 0.85
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, 0.5, 0),
+            Size = UDim2.new(0, 145, 0, 235),
+            BackgroundTransparency = 1
         })
-        local PreviewStroke = Create("UIStroke", {
-            Parent = PreviewBox,
-            Color = Color3.fromRGB(255, 65, 85),
-            Thickness = 1.5
+
+        local PreviewFill = Create("Frame", {
+            Parent = BoxContainer,
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundColor3 = Color3.fromRGB(255, 65, 85),
+            BackgroundTransparency = 0.82,
+            BorderSizePixel = 0
         })
         Create("UIGradient", {
-            Parent = PreviewBox,
+            Parent = PreviewFill,
             Transparency = NumberSequence.new({
                 NumberSequenceKeypoint.new(0, 0.95),
-                NumberSequenceKeypoint.new(0.5, 0.65),
+                NumberSequenceKeypoint.new(0.5, 0.6),
                 NumberSequenceKeypoint.new(1, 0.95)
             })
         })
 
-        local HpBar = Create("Frame", {
-            Parent = Viewport,
-            Position = UDim2.new(0.25, 0, 0.14, 0),
-            Size = UDim2.new(0, 3, 0.72, 0),
+        local FullBoxFrame = Create("Frame", {
+            Parent = BoxContainer,
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundTransparency = 1
+        })
+        local FullBoxStroke = Create("UIStroke", {
+            Parent = FullBoxFrame,
+            Color = Color3.fromRGB(255, 65, 85),
+            Thickness = 1.6
+        })
+        local FullBoxOuter = Create("Frame", {
+            Parent = BoxContainer,
+            Position = UDim2.new(0, -1, 0, -1),
+            Size = UDim2.new(1, 2, 1, 2),
+            BackgroundTransparency = 1
+        })
+        Create("UIStroke", {
+            Parent = FullBoxOuter,
+            Color = Color3.new(0, 0, 0),
+            Thickness = 1
+        })
+
+        local CornersFolder = Create("Frame", {
+            Parent = BoxContainer,
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundTransparency = 1,
+            Visible = false
+        })
+        local cornerSegments = {
+            {Pos = UDim2.new(0, 0, 0, 0), Size = UDim2.new(0.25, 0, 0, 2)},
+            {Pos = UDim2.new(0, 0, 0, 0), Size = UDim2.new(0, 2, 0.16, 0)},
+            {Pos = UDim2.new(0.75, 0, 0, 0), Size = UDim2.new(0.25, 0, 0, 2)},
+            {Pos = UDim2.new(1, -2, 0, 0), Size = UDim2.new(0, 2, 0.16, 0)},
+            {Pos = UDim2.new(0, 0, 1, -2), Size = UDim2.new(0.25, 0, 0, 2)},
+            {Pos = UDim2.new(0, 0, 0.84, 0), Size = UDim2.new(0, 2, 0.16, 0)},
+            {Pos = UDim2.new(0.75, 0, 1, -2), Size = UDim2.new(0.25, 0, 0, 2)},
+            {Pos = UDim2.new(1, -2, 0.84, 0), Size = UDim2.new(0, 2, 0.16, 0)}
+        }
+        local cornerUIs = {}
+        for _, seg in ipairs(cornerSegments) do
+            local f = Create("Frame", {
+                Parent = CornersFolder,
+                Position = seg.Pos,
+                Size = seg.Size,
+                BackgroundColor3 = Color3.fromRGB(255, 65, 85),
+                BorderSizePixel = 0
+            })
+            local st = Create("UIStroke", {
+                Parent = f,
+                Color = Color3.new(0, 0, 0),
+                Thickness = 1
+            })
+            table.insert(cornerUIs, {Frame = f, Outline = st})
+        end
+
+        local PreviewNick = Create("TextLabel", {
+            Parent = BoxContainer,
+            Position = UDim2.new(0, 0, 0, -20),
+            Size = UDim2.new(1, 0, 0, 16),
+            BackgroundTransparency = 1,
+            Font = Library.Font,
+            Text = LocalPlayer.Name,
+            TextColor3 = Color3.new(1, 1, 1),
+            TextStrokeTransparency = 0,
+            TextSize = 13
+        })
+
+        local PreviewItem = Create("TextLabel", {
+            Parent = BoxContainer,
+            Position = UDim2.new(0, 0, 1, 4),
+            Size = UDim2.new(1, 0, 0, 16),
+            BackgroundTransparency = 1,
+            Font = Library.Font,
+            Text = "[AK-47]",
+            TextColor3 = Color3.fromRGB(180, 210, 255),
+            TextStrokeTransparency = 0,
+            TextSize = 12
+        })
+
+        local HpBarBg = Create("Frame", {
+            Parent = BoxContainer,
+            Position = UDim2.new(0, -8, 0, 0),
+            Size = UDim2.new(0, 4, 1, 0),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BorderSizePixel = 0
+        })
+        Create("Frame", {
+            Parent = HpBarBg,
+            Position = UDim2.new(0, 1, 0, 1),
+            Size = UDim2.new(1, -2, 1, -2),
             BackgroundColor3 = Color3.fromRGB(60, 255, 110),
             BorderSizePixel = 0
         })
         local HpText = Create("TextLabel", {
-            Parent = Viewport,
-            Position = UDim2.new(0.14, 0, 0.12, 0),
-            Size = UDim2.new(0, 30, 0, 14),
+            Parent = BoxContainer,
+            Position = UDim2.new(0, -34, 0, -2),
+            Size = UDim2.new(0, 24, 0, 14),
             BackgroundTransparency = 1,
             Font = Library.Font,
             Text = "100",
-            TextColor3 = Color3.fromRGB(255, 255, 255),
+            TextColor3 = Color3.new(1, 1, 1),
+            TextStrokeTransparency = 0,
             TextSize = 11
         })
 
-        RunService.RenderStepped:Connect(function()
+        local prevConn = RunService.RenderStepped:Connect(function()
             if not Viewport.Visible then return end
-            PreviewBox.Visible = BoxTog.Value
-            PreviewBox.BackgroundTransparency = BoxFilled.Value and 0.82 or 1
-            if Library.Flags["ESP_BoxColor"] then
-                PreviewStroke.Color = Library.Flags["ESP_BoxColor"].Value
-                PreviewBox.BackgroundColor3 = Library.Flags["ESP_BoxColor"].Value
+            local col = Library.Flags["ESP_BoxColor"] and Library.Flags["ESP_BoxColor"].Value or Color3.fromRGB(255, 65, 85)
+            local isCorners = (BoxStyleDrop.Value == "Corners")
+            local hasOutline = BoxOutlineTog.Value
+
+            PreviewFill.Visible = BoxTog.Value and BoxFilled.Value
+            PreviewFill.BackgroundColor3 = col
+
+            FullBoxFrame.Visible = BoxTog.Value and (not isCorners)
+            FullBoxOuter.Visible = BoxTog.Value and (not isCorners) and hasOutline
+            FullBoxStroke.Color = col
+
+            CornersFolder.Visible = BoxTog.Value and isCorners
+            for _, item in ipairs(cornerUIs) do
+                item.Frame.BackgroundColor3 = col
+                item.Outline.Enabled = hasOutline
             end
-            HpBar.Visible = HealthBarTog.Value
+
+            PreviewNick.Visible = NickTog.Value
+            if Library.Flags["ESP_NicknameColor"] then
+                PreviewNick.TextColor3 = Library.Flags["ESP_NicknameColor"].Value
+            end
+
+            PreviewItem.Visible = ItemTog.Value
+            if Library.Flags["ESP_ItemColor"] then
+                PreviewItem.TextColor3 = Library.Flags["ESP_ItemColor"].Value
+            end
+
+            HpBarBg.Visible = HealthBarTog.Value
             HpText.Visible = HealthTextTog.Value
         end)
+        table.insert(Library.Connections, prevConn)
 
         return page.Left
     end
