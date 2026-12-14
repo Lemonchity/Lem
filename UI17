@@ -1,14 +1,15 @@
 --[[
     LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX) - FULL MERGED VERSION
     - Шрифт: Enum.Font.Arcade
-    - Переливающийся UIStroke ("змейка") на окне, нотифи, ватермарке и мобильной кнопке
+    - Переливающийся UIStroke ("змейка") на окне, нотифи, ватермарке, HUD кейбиндов и мобильной кнопке
+    - Кейбинды с шестерёнкой режимов (Toggle / Hold / Always On), подсветкой активного состояния и плавающим окном Active Keybinds
     - Анимированные уведомления снизу от центра (печатная машинка + сдвиг вниз + таймер-полоса)
     - 2D HSV Колорпикер с вводом HEX
-    - Обычный и Multi Dropdown (Multi = true, Limit = N) + синтаксис Add:Dropdown
+    - Обычный и Multi Dropdown (Multi = true, Limit = N)
     - Система ключей (add:keysystem) с таймером в часах и отображением профиля игрока
     - Поддержка бесконечных Pages (Page 1, Page 2, ...)
     - Вкладка ESP (Esp:TabESP / Window:TabESP) с 3D-превью, Box, Tracer, Health, Skeleton, Nickname ESP и Item ESP
-    - Система JSON-конфигов (Addconftab) + кастомизация цветов UI и список кейбиндов
+    - Система JSON-конфигов (Addconftab) + кастомизация цветов UI и управление Active Keybinds
 ]]
 
 local TweenService = game:GetService("TweenService")
@@ -40,7 +41,8 @@ local Library = {
     Opened = true,
     KeyExpiryTimestamp = 0,
     ActiveWindow = nil,
-    LastSection = nil
+    LastSection = nil,
+    KeybindListVisible = true
 }
 
 local function Tween(obj, info, props)
@@ -131,6 +133,108 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function() ScreenGui.Parent = CoreGui end)
 if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+-- ==========================================
+-- ПЛАВАЮЩЕЕ МЕНЮ АКТИВНЫХ КЕЙБИНДОВ (ACTIVE KEYBINDS HUD)
+-- ==========================================
+local KeybindHUD = Instance.new("Frame", ScreenGui)
+KeybindHUD.Name = "ActiveKeybindsHUD"
+KeybindHUD.Size = UDim2.new(0, 215, 0, 34)
+KeybindHUD.Position = UDim2.new(0, 20, 0, 95)
+KeybindHUD.BackgroundColor3 = Library.Theme.Background
+KeybindHUD.BackgroundTransparency = 0.08
+KeybindHUD.Visible = true
+Instance.new("UICorner", KeybindHUD).CornerRadius = UDim.new(0, 8)
+ApplySnakeStroke(KeybindHUD, 1.6)
+MakeDraggable(KeybindHUD, KeybindHUD)
+
+local KbHudTitle = Instance.new("TextLabel", KeybindHUD)
+KbHudTitle.Size = UDim2.new(1, -20, 0, 26)
+KbHudTitle.Position = UDim2.new(0, 10, 0, 2)
+KbHudTitle.BackgroundTransparency = 1
+KbHudTitle.Font = Library.Font
+KbHudTitle.TextSize = 14
+KbHudTitle.TextColor3 = Library.Theme.AccentSecondary
+KbHudTitle.TextXAlignment = Enum.TextXAlignment.Left
+KbHudTitle.Text = "ACTIVE KEYBINDS"
+
+local KbHudDivider = Instance.new("Frame", KeybindHUD)
+KbHudDivider.Size = UDim2.new(1, -20, 0, 1)
+KbHudDivider.Position = UDim2.new(0, 10, 0, 28)
+KbHudDivider.BackgroundColor3 = Library.Theme.Stroke
+KbHudDivider.BorderSizePixel = 0
+
+local KbHudList = Instance.new("Frame", KeybindHUD)
+KbHudList.Size = UDim2.new(1, -20, 0, 0)
+KbHudList.Position = UDim2.new(0, 10, 0, 33)
+KbHudList.BackgroundTransparency = 1
+local KbHudLayout = Instance.new("UIListLayout", KbHudList)
+KbHudLayout.Padding = UDim.new(0, 4)
+
+local KbHudRows = {}
+
+local function RefreshActiveKeybindsHUD()
+    if not KeybindHUD or not KeybindHUD.Parent then return end
+    KeybindHUD.Visible = Library.KeybindListVisible
+
+    local activeCount = 0
+    for name, data in pairs(Library.Keybinds) do
+        local isActive = Library.Flags[data.ToggleFlag] == true
+        local keyObj = Library.Flags[data.Flag]
+        local mode = Library.Flags[data.ModeFlag] or "Toggle"
+
+        local hasValidBinding = (mode == "Always On") or (keyObj and keyObj ~= Enum.KeyCode.Unknown)
+
+        if isActive and hasValidBinding then
+            activeCount = activeCount + 1
+            local row = KbHudRows[name]
+            if not row then
+                row = Instance.new("Frame", KbHudList)
+                row.Size = UDim2.new(1, 0, 0, 18)
+                row.BackgroundTransparency = 1
+
+                local leftTxt = Instance.new("TextLabel", row)
+                leftTxt.Name = "Left"
+                leftTxt.Size = UDim2.new(0.6, 0, 1, 0)
+                leftTxt.BackgroundTransparency = 1
+                leftTxt.Font = Library.Font
+                leftTxt.TextSize = 12
+                leftTxt.TextXAlignment = Enum.TextXAlignment.Left
+
+                local rightTxt = Instance.new("TextLabel", row)
+                rightTxt.Name = "Right"
+                rightTxt.Size = UDim2.new(0.4, 0, 1, 0)
+                rightTxt.Position = UDim2.new(0.6, 0, 0, 0)
+                rightTxt.BackgroundTransparency = 1
+                rightTxt.Font = Library.Font
+                rightTxt.TextSize = 11
+                rightTxt.TextXAlignment = Enum.TextXAlignment.Right
+
+                KbHudRows[name] = row
+            end
+
+            row.Visible = true
+            row.Left.Text = name
+            row.Left.TextColor3 = Library.Theme.Text
+
+            local modeTag = (mode == "Hold" and "HOLD") or (mode == "Always On" and "ALWAYS") or (keyObj and keyObj.Name or "ON")
+            row.Right.Text = "[" .. modeTag .. "]"
+            row.Right.TextColor3 = Library.Theme.AccentSecondary
+        else
+            if KbHudRows[name] then
+                KbHudRows[name].Visible = false
+            end
+        end
+    end
+
+    if activeCount == 0 then
+        KbHudDivider.Visible = false
+        KeybindHUD.Size = UDim2.new(0, 215, 0, 30)
+    else
+        KbHudDivider.Visible = true
+        KeybindHUD.Size = UDim2.new(0, 215, 0, 38 + activeCount * 22)
+    end
+end
 
 -- ==========================================
 -- УВЕДОМЛЕНИЯ (Снизу от центра, печать текста, сдвиг вниз, линия таймера)
@@ -636,12 +740,13 @@ function CreateController:Window(options)
             Row.BackgroundTransparency = 1
 
             local Lbl = Instance.new("TextLabel", Row)
-            Lbl.Size = UDim2.new(1, -110, 1, 0)
+            Lbl.Size = UDim2.new(1, -135, 1, 0)
             Lbl.BackgroundTransparency = 1
             Lbl.Font = Library.Font
             Lbl.TextSize = 14
             Lbl.TextColor3 = Library.Theme.Text
             Lbl.TextXAlignment = Enum.TextXAlignment.Left
+            Lbl.TextTruncate = Enum.TextTruncate.AtEnd
             Lbl.Text = name
 
             local SwitchBg = Instance.new("TextButton", Row)
@@ -658,10 +763,16 @@ function CreateController:Window(options)
             Knob.BackgroundColor3 = Color3.new(1, 1, 1)
             Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
 
+            local UpdateKeybindVisuals = nil
+
             local function SetState(val)
                 Library.Flags[flag] = val
                 Tween(SwitchBg, {0.2}, {BackgroundColor3 = val and Library.Theme.Accent or Color3.fromRGB(45, 40, 62)})
                 Tween(Knob, {0.2, Enum.EasingStyle.Back}, {Position = val and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)})
+                if UpdateKeybindVisuals then
+                    UpdateKeybindVisuals()
+                end
+                RefreshActiveKeybindsHUD()
                 callback(val)
             end
 
@@ -799,44 +910,183 @@ function CreateController:Window(options)
                 return ToggleHandle
             end
 
+            -- ==========================================
+            -- КЕЙБИНД С ШЕСТЕРЁНКОЙ (HOLD / ALWAYS ON / TOGGLE) И ПОДСВЕТКОЙ
+            -- ==========================================
             function ToggleHandle:Keybind(kbOpts)
                 local kbFlag = kbOpts.Flag or (flag .. "_Key")
+                local modeFlag = kbFlag .. "_Mode"
                 local defaultKey = kbOpts.Default or Enum.KeyCode.Unknown
-                Library.Flags[kbFlag] = defaultKey
+                local defaultMode = kbOpts.Mode or "Toggle"
 
+                Library.Flags[kbFlag] = defaultKey
+                Library.Flags[modeFlag] = defaultMode
+
+                -- Кнопка-шестерёнка для выбора режима
+                local GearBtn = Instance.new("TextButton", Row)
+                GearBtn.Size = UDim2.new(0, 20, 0, 20)
+                GearBtn.Position = UDim2.new(1, rightOffset - 20, 0.5, -10)
+                GearBtn.BackgroundColor3 = Library.Theme.Background
+                GearBtn.Font = Library.Font
+                GearBtn.TextSize = 12
+                GearBtn.TextColor3 = Library.Theme.SubText
+                GearBtn.Text = "⚙"
+                Instance.new("UICorner", GearBtn).CornerRadius = UDim.new(0, 4)
+                local gStroke = Instance.new("UIStroke", GearBtn)
+                gStroke.Color = Library.Theme.Stroke
+                rightOffset = rightOffset - 24
+
+                -- Кнопка выбора клавиши с цветовой индикацией активности
                 local BindBtn = Instance.new("TextButton", Row)
-                BindBtn.Size = UDim2.new(0, 52, 0, 20)
-                BindBtn.Position = UDim2.new(1, rightOffset - 52, 0.5, -10)
+                BindBtn.Size = UDim2.new(0, 56, 0, 20)
+                BindBtn.Position = UDim2.new(1, rightOffset - 56, 0.5, -10)
                 BindBtn.BackgroundColor3 = Library.Theme.Background
                 BindBtn.Font = Library.Font
                 BindBtn.TextSize = 11
                 BindBtn.TextColor3 = Library.Theme.SubText
-                BindBtn.Text = defaultKey == Enum.KeyCode.Unknown and "[None]" or "[" .. defaultKey.Name .. "]"
                 Instance.new("UICorner", BindBtn).CornerRadius = UDim.new(0, 4)
-                rightOffset = rightOffset - 58
+                local bStroke = Instance.new("UIStroke", BindBtn)
+                bStroke.Color = Library.Theme.Stroke
+                rightOffset = rightOffset - 62
 
+                -- Всплывающее меню режимов (Hold, Always On, Toggle)
+                local ModeMenu = Instance.new("Frame", ScreenGui)
+                ModeMenu.Size = UDim2.new(0, 105, 0, 84)
+                ModeMenu.Visible = false
+                ModeMenu.BackgroundColor3 = Library.Theme.Card
+                ModeMenu.ZIndex = 60
+                Instance.new("UICorner", ModeMenu).CornerRadius = UDim.new(0, 6)
+                ApplySnakeStroke(ModeMenu, 1.4)
+                local mmLayout = Instance.new("UIListLayout", ModeMenu)
+                mmLayout.Padding = UDim.new(0, 2)
+
+                local modeButtons = {}
                 local listening = false
+
+                UpdateKeybindVisuals = function()
+                    local isActive = Library.Flags[flag] == true
+                    local curKey = Library.Flags[kbFlag]
+                    local curMode = Library.Flags[modeFlag] or "Toggle"
+
+                    if listening then
+                        BindBtn.Text = "[...]"
+                    elseif curMode == "Always On" then
+                        BindBtn.Text = "[Always]"
+                    elseif curKey == Enum.KeyCode.Unknown then
+                        BindBtn.Text = "[None]"
+                    else
+                        BindBtn.Text = "[" .. curKey.Name .. "]"
+                    end
+
+                    -- Цвет активного кейбинда
+                    if isActive and (curMode == "Always On" or curKey ~= Enum.KeyCode.Unknown) then
+                        Tween(BindBtn, {0.15}, {
+                            BackgroundColor3 = Library.Theme.Accent,
+                            TextColor3 = Color3.new(1, 1, 1)
+                        })
+                        bStroke.Color = Library.Theme.AccentSecondary
+                    else
+                        Tween(BindBtn, {0.15}, {
+                            BackgroundColor3 = Library.Theme.Background,
+                            TextColor3 = Library.Theme.SubText
+                        })
+                        bStroke.Color = Library.Theme.Stroke
+                    end
+
+                    for mName, mBtn in pairs(modeButtons) do
+                        mBtn.TextColor3 = (mName == curMode) and Library.Theme.AccentSecondary or Library.Theme.Text
+                    end
+                end
+
+                local function SetKeyMode(newMode)
+                    Library.Flags[modeFlag] = newMode
+                    if newMode == "Always On" then
+                        SetState(true)
+                    elseif newMode == "Hold" then
+                        SetState(false)
+                    end
+                    UpdateKeybindVisuals()
+                    RefreshActiveKeybindsHUD()
+                end
+
+                for _, mName in ipairs({"Toggle", "Hold", "Always On"}) do
+                    local mBtn = Instance.new("TextButton", ModeMenu)
+                    mBtn.Size = UDim2.new(1, 0, 0, 26)
+                    mBtn.BackgroundTransparency = 1
+                    mBtn.Font = Library.Font
+                    mBtn.TextSize = 12
+                    mBtn.Text = mName
+                    mBtn.ZIndex = 61
+                    modeButtons[mName] = mBtn
+
+                    mBtn.MouseButton1Click:Connect(function()
+                        SetKeyMode(mName)
+                        ModeMenu.Visible = false
+                    end)
+                end
+
+                GearBtn.MouseButton1Click:Connect(function()
+                    ModeMenu.Visible = not ModeMenu.Visible
+                    ModeMenu.Position = UDim2.new(0, GearBtn.AbsolutePosition.X - 40, 0, GearBtn.AbsolutePosition.Y + 24)
+                end)
+
                 BindBtn.MouseButton1Click:Connect(function()
                     listening = true
-                    BindBtn.Text = "[...]"
+                    UpdateKeybindVisuals()
                 end)
 
                 Library.FlagCallbacks[kbFlag] = function(newKey)
                     Library.Flags[kbFlag] = newKey
-                    BindBtn.Text = newKey == Enum.KeyCode.Unknown and "[None]" or "[" .. newKey.Name .. "]"
+                    UpdateKeybindVisuals()
+                    RefreshActiveKeybindsHUD()
+                end
+
+                Library.FlagCallbacks[modeFlag] = function(newMode)
+                    SetKeyMode(newMode)
                 end
 
                 UserInputService.InputBegan:Connect(function(inp, gpe)
                     if listening and inp.UserInputType == Enum.UserInputType.Keyboard then
                         listening = false
-                        Library.Flags[kbFlag] = inp.KeyCode
-                        BindBtn.Text = "[" .. inp.KeyCode.Name .. "]"
+                        if inp.KeyCode == Enum.KeyCode.Backspace or inp.KeyCode == Enum.KeyCode.Escape then
+                            Library.Flags[kbFlag] = Enum.KeyCode.Unknown
+                        else
+                            Library.Flags[kbFlag] = inp.KeyCode
+                        end
+                        UpdateKeybindVisuals()
+                        RefreshActiveKeybindsHUD()
                     elseif not gpe and inp.KeyCode == Library.Flags[kbFlag] and Library.Flags[kbFlag] ~= Enum.KeyCode.Unknown then
-                        SetState(not Library.Flags[flag])
+                        local curMode = Library.Flags[modeFlag] or "Toggle"
+                        if curMode == "Toggle" then
+                            SetState(not Library.Flags[flag])
+                        elseif curMode == "Hold" then
+                            SetState(true)
+                        end
                     end
                 end)
 
-                Library.Keybinds[name] = {Flag = kbFlag, ToggleFlag = flag}
+                UserInputService.InputEnded:Connect(function(inp)
+                    if inp.KeyCode == Library.Flags[kbFlag] and Library.Flags[kbFlag] ~= Enum.KeyCode.Unknown then
+                        local curMode = Library.Flags[modeFlag] or "Toggle"
+                        if curMode == "Hold" then
+                            SetState(false)
+                        end
+                    end
+                end)
+
+                Library.Keybinds[name] = {
+                    Flag = kbFlag,
+                    ModeFlag = modeFlag,
+                    ToggleFlag = flag
+                }
+
+                if defaultMode == "Always On" then
+                    SetState(true)
+                else
+                    UpdateKeybindVisuals()
+                    RefreshActiveKeybindsHUD()
+                end
+
                 return ToggleHandle
             end
 
@@ -2104,6 +2354,7 @@ function CreateController:Window(options)
             Callback = function(col)
                 Library.Theme.Accent = col
                 CenterGlow.ImageColor3 = col
+                RefreshActiveKeybindsHUD()
             end
         })
 
@@ -2113,6 +2364,7 @@ function CreateController:Window(options)
             Callback = function(col)
                 Library.Theme.Background = col
                 MainFrame.BackgroundColor3 = col
+                KeybindHUD.BackgroundColor3 = col
             end
         })
 
@@ -2121,6 +2373,17 @@ function CreateController:Window(options)
             Default = Library.Theme.Text,
             Callback = function(col)
                 Library.Theme.Text = col
+                RefreshActiveKeybindsHUD()
+            end
+        })
+
+        bindSec:Toggle({
+            Name = "Active Keybinds HUD",
+            Flag = "_ShowActiveBindsHUD",
+            Default = true,
+            Callback = function(state)
+                Library.KeybindListVisible = state
+                RefreshActiveKeybindsHUD()
             end
         })
 
@@ -2130,9 +2393,11 @@ function CreateController:Window(options)
                 local lines = {}
                 for bName, data in pairs(Library.Keybinds) do
                     local keyObj = Library.Flags[data.Flag]
+                    local mode = Library.Flags[data.ModeFlag] or "Toggle"
                     local state = Library.Flags[data.ToggleFlag] and "ON" or "OFF"
-                    if keyObj and keyObj ~= Enum.KeyCode.Unknown then
-                        table.insert(lines, bName .. " [" .. keyObj.Name .. "] : " .. state)
+                    if mode == "Always On" or (keyObj and keyObj ~= Enum.KeyCode.Unknown) then
+                        local kName = (mode == "Always On") and "Always" or keyObj.Name
+                        table.insert(lines, string.format("%s [%s | %s] : %s", bName, kName, mode, state))
                     end
                 end
                 bindsLbl:SetText(#lines > 0 and table.concat(lines, "\n") or "No active keybinds bound.")
