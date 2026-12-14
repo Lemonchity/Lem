@@ -1,15 +1,3 @@
---[[
-    LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX)
-    - Шрифт: Enum.Font.Arcade
-    - Анимированный переливающийся UIStroke ("змейка")
-    - Анимированные уведомления с печатной машинкой, сдвигом вниз и таймер-линией
-    - 2D HSV Колорпикер + HEX ввод
-    - Система ключей с таймером (в часах), копированием ссылки и отображением профиля игрока
-    - Поддержка Pages (бесконечные подстраницы внутри вкладок)
-    - Специальная вкладка TabESP с живым 3D-превью аватара (Box/Corners, Filled Glow, HealthBar, Tracers, Skeleton)
-    - Система JSON-конфигов (readfile / writefile) + кастомизация темы и меню кейбиндов
-]]
-
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
@@ -34,21 +22,19 @@ local Library = {
         SubText = Color3.fromRGB(155, 145, 180),
         Stroke = Color3.fromRGB(48, 38, 72)
     },
-    ThemeObjects = {},
     Font = Enum.Font.Arcade,
     ConfigFolder = "LemonUI_Configs",
     Opened = true,
-    KeyExpiryTimestamp = 0
+    KeyExpiryTimestamp = 0,
+    ActiveWindow = nil
 }
 
--- Утилита для анимаций
 local function Tween(obj, info, props)
     local t = TweenService:Create(obj, TweenInfo.new(info[1], info[2] or Enum.EasingStyle.Quint, info[3] or Enum.EasingDirection.Out), props)
     t:Play()
     return t
 end
 
--- Утилита для создания переливающейся "змейки" (UIStroke + UIGradient)
 local function ApplySnakeStroke(parent, thickness)
     local stroke = Instance.new("UIStroke")
     stroke.Thickness = thickness or 2
@@ -57,13 +43,6 @@ local function ApplySnakeStroke(parent, thickness)
     stroke.Parent = parent
 
     local grad = Instance.new("UIGradient")
-    grad.Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0.0, Library.Theme.Background),
-        ColorSequenceKeypoint.new(0.35, Library.Theme.Accent),
-        ColorSequenceKeypoint.new(0.5, Library.Theme.AccentSecondary),
-        ColorSequenceKeypoint.new(0.65, Library.Theme.Accent),
-        ColorSequenceKeypoint.new(1.0, Library.Theme.Background)
-    })
     grad.Parent = stroke
 
     task.spawn(function()
@@ -85,7 +64,6 @@ local function ApplySnakeStroke(parent, thickness)
     return stroke, grad
 end
 
--- Конвертация Color3 <-> HEX
 local function ColorToHex(color)
     return string.format("#%02X%02X%02X", math.floor(color.R * 255), math.floor(color.G * 255), math.floor(color.B * 255))
 end
@@ -103,7 +81,6 @@ local function HexToColor(hex)
     return nil
 end
 
--- Перетаскивание окон
 local function MakeDraggable(topBar, target)
     local dragging, dragInput, dragStart, startPos
     topBar.InputBegan:Connect(function(input)
@@ -133,7 +110,6 @@ local function MakeDraggable(topBar, target)
     end)
 end
 
--- Основной ScreenGui
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "LemonModernUI"
 ScreenGui.ResetOnSpawn = false
@@ -142,7 +118,7 @@ pcall(function() ScreenGui.Parent = CoreGui end)
 if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
 -- ==========================================
--- СИСТЕМА УВЕДОМЛЕНИЙ (Снизу от центра, печать текста, сдвиг вниз, линия таймера)
+-- УВЕДОМЛЕНИЯ
 -- ==========================================
 local ActiveNotifications = {}
 
@@ -151,22 +127,18 @@ function Library:Notify(options)
     local text = options.Text or ""
     local duration = options.Duration or 4
 
-    local NotifFrame = Instance.new("Frame")
+    local NotifFrame = Instance.new("Frame", ScreenGui)
     NotifFrame.Size = UDim2.new(0, 290, 0, 64)
-    -- Появление в середине экрана чуть ниже центра (0.58 по Y)
     NotifFrame.AnchorPoint = Vector2.new(0.5, 0)
     NotifFrame.Position = UDim2.new(0.5, 0, 0.58, 0)
     NotifFrame.BackgroundColor3 = Library.Theme.Card
     NotifFrame.BackgroundTransparency = 1
     NotifFrame.BorderSizePixel = 0
     NotifFrame.ClipsDescendants = true
-    NotifFrame.Parent = ScreenGui
 
-    local Corner = Instance.new("UICorner", NotifFrame)
-    Corner.CornerRadius = UDim.new(0, 8)
+    Instance.new("UICorner", NotifFrame).CornerRadius = UDim.new(0, 8)
     ApplySnakeStroke(NotifFrame, 1.5)
 
-    -- Сдвигаем старые уведомления ВНИЗ при появлении нового
     for i, oldNotif in ipairs(ActiveNotifications) do
         if oldNotif and oldNotif.Parent then
             Tween(oldNotif, {0.35, Enum.EasingStyle.Back}, {
@@ -197,7 +169,6 @@ function Library:Notify(options)
     BodyLbl.TextWrapped = true
     BodyLbl.Text = ""
 
-    -- Линия прогресса снизу текста (показывает, когда закончится нотифи)
     local TimerBarBg = Instance.new("Frame", NotifFrame)
     TimerBarBg.Size = UDim2.new(1, -20, 0, 3)
     TimerBarBg.Position = UDim2.new(0, 10, 1, -8)
@@ -211,10 +182,8 @@ function Library:Notify(options)
     TimerBar.BorderSizePixel = 0
     Instance.new("UICorner", TimerBar).CornerRadius = UDim.new(1, 0)
 
-    -- Анимация появления
     Tween(NotifFrame, {0.3}, {BackgroundTransparency = 0.08})
 
-    -- Эффект печатанья (Typewriter)
     task.spawn(function()
         for i = 1, #text do
             if not BodyLbl or not BodyLbl.Parent then break end
@@ -223,7 +192,6 @@ function Library:Notify(options)
         end
     end)
 
-    -- Анимация уменьшения линии до 0
     local barTween = Tween(TimerBar, {duration, Enum.EasingStyle.Linear}, {
         Size = UDim2.new(0, 0, 1, 0)
     })
@@ -238,11 +206,11 @@ function Library:Notify(options)
 end
 
 -- ==========================================
--- WATERMARK (С rbxassetid и переливающейся змейкой)
+-- WATERMARK
 -- ==========================================
 function Library:CreateWatermark(options)
     local imageId = options.Image or "rbxassetid://6031075938"
-    local text = options.Text or "LEMON UI | FPS: 60"
+    local text = options.Text or "LEMON UI"
 
     local WmFrame = Instance.new("Frame", ScreenGui)
     WmFrame.Size = UDim2.new(0, 260, 0, 34)
@@ -270,9 +238,8 @@ function Library:CreateWatermark(options)
     Label.TextXAlignment = Enum.TextXAlignment.Left
     Label.Text = text
 
-    -- Автоподстройка ширины под текст
     local function UpdateSize()
-        WmFrame.Size = UDim2.new(0, Label.TextBounds.X + 48, 0, 34)
+        WmFrame.Size = UDim2.new(0, math.max(140, Label.TextBounds.X + 48), 0, 34)
     end
     UpdateSize()
 
@@ -288,10 +255,11 @@ function Library:CreateWatermark(options)
 end
 
 -- ==========================================
--- СИСТЕМА КЛЮЧЕЙ (add:keysystem)
+-- КОНТРОЛЛЕРЫ (Create, Add, Esp)
 -- ==========================================
 local AddController = {}
 local CreateController = {}
+local EspController = {}
 
 function AddController:keysystem(options, onSuccessCallback)
     local validKey = options.Key or "Key1234"
@@ -309,7 +277,6 @@ function AddController:keysystem(options, onSuccessCallback)
     ApplySnakeStroke(KeyOverlay, 2)
     MakeDraggable(KeyOverlay, KeyOverlay)
 
-    -- Центральная подсветка (эффект света)
     local Glow = Instance.new("ImageLabel", KeyOverlay)
     Glow.Size = UDim2.new(1.2, 0, 1.2, 0)
     Glow.Position = UDim2.new(-0.1, 0, -0.1, 0)
@@ -373,7 +340,6 @@ function AddController:keysystem(options, onSuccessCallback)
     local gkStroke = Instance.new("UIStroke", GetKeyBtn)
     gkStroke.Color = Library.Theme.Accent
 
-    -- Отображение ника и времени внизу окна ключа
     local FooterInfo = Instance.new("TextLabel", KeyOverlay)
     FooterInfo.Size = UDim2.new(1, -20, 0, 20)
     FooterInfo.Position = UDim2.new(0, 10, 1, -28)
@@ -387,11 +353,7 @@ function AddController:keysystem(options, onSuccessCallback)
         if setclipboard then
             setclipboard(getKeyUrl)
         end
-        Library:Notify({
-            Title = "Clipboard",
-            Text = "Link copied: " .. getKeyUrl,
-            Duration = 3
-        })
+        Library:Notify({Title = "Clipboard", Text = "Link copied: " .. getKeyUrl, Duration = 3})
     end)
 
     CheckBtn.MouseButton1Click:Connect(function()
@@ -409,11 +371,7 @@ function AddController:keysystem(options, onSuccessCallback)
                 onSuccessCallback()
             end
         else
-            Library:Notify({
-                Title = "Invalid Key",
-                Text = "The entered key is incorrect!",
-                Duration = 3
-            })
+            Library:Notify({Title = "Invalid Key", Text = "The entered key is incorrect!", Duration = 3})
             Tween(kbStroke, {0.2}, {Color = Color3.fromRGB(255, 65, 65)})
             task.wait(0.5)
             Tween(kbStroke, {0.2}, {Color = Library.Theme.Stroke})
@@ -422,7 +380,7 @@ function AddController:keysystem(options, onSuccessCallback)
 end
 
 -- ==========================================
--- СОЗДАНИЕ ГЛАВНОГО ОКНА (Create:Window)
+-- СОЗДАНИЕ ОКНА (Create:Window)
 -- ==========================================
 function CreateController:Window(options)
     local winName = options.Name or "LEMON"
@@ -435,7 +393,6 @@ function CreateController:Window(options)
         Library.KeyExpiryTimestamp = os.time() + (24 * 3600)
     end
 
-    -- Мобильная кнопка открытия/закрытия UI (ImageButton)
     local MobileToggleBtn = Instance.new("ImageButton", ScreenGui)
     MobileToggleBtn.Size = UDim2.new(0, 46, 0, 46)
     MobileToggleBtn.Position = UDim2.new(0, 18, 0.5, -23)
@@ -446,7 +403,6 @@ function CreateController:Window(options)
     ApplySnakeStroke(MobileToggleBtn, 1.8)
     MakeDraggable(MobileToggleBtn, MobileToggleBtn)
 
-    -- Основной контейнер окна (760x480 как на скриншоте)
     local MainFrame = Instance.new("Frame", ScreenGui)
     MainFrame.Name = "MainWindow"
     MainFrame.Size = UDim2.new(0, 760, 0, 480)
@@ -457,7 +413,6 @@ function CreateController:Window(options)
     Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 14)
     ApplySnakeStroke(MainFrame, 2.2)
 
-    -- Подсветка посередине (эффект неонового света)
     local CenterGlow = Instance.new("ImageLabel", MainFrame)
     CenterGlow.Size = UDim2.new(0.9, 0, 0.9, 0)
     CenterGlow.Position = UDim2.new(0.05, 0, 0.05, 0)
@@ -467,7 +422,6 @@ function CreateController:Window(options)
     CenterGlow.ImageTransparency = 0.84
     CenterGlow.ZIndex = 0
 
-    -- Функция плавного открытия / закрытия UI
     local function SetUIVisible(state)
         Library.Opened = state
         if state then
@@ -491,16 +445,12 @@ function CreateController:Window(options)
         end
     end)
 
-    -- ==========================================
-    -- ЛЕВАЯ ПАНЕЛЬ (SIDEBAR: Лого, Вкладки, Аватар + Ник + Таймер ключа)
-    -- ==========================================
     local Sidebar = Instance.new("Frame", MainFrame)
     Sidebar.Size = UDim2.new(0, 185, 1, 0)
     Sidebar.BackgroundColor3 = Library.Theme.Sidebar
     Sidebar.BorderSizePixel = 0
     Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 14)
 
-    -- Логотип и название в левом верхнем углу (как LEMON Premium UI на фото)
     local TopLogo = Instance.new("ImageLabel", Sidebar)
     TopLogo.Size = UDim2.new(0, 34, 0, 34)
     TopLogo.Position = UDim2.new(0, 16, 0, 16)
@@ -528,7 +478,6 @@ function CreateController:Window(options)
     SubTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
     SubTitleLabel.Text = winSub
 
-    -- Контейнер кнопок вкладок
     local TabButtonsHolder = Instance.new("ScrollingFrame", Sidebar)
     TabButtonsHolder.Size = UDim2.new(1, -16, 1, -155)
     TabButtonsHolder.Position = UDim2.new(0, 8, 0, 68)
@@ -537,7 +486,6 @@ function CreateController:Window(options)
     local TabListLayout = Instance.new("UIListLayout", TabButtonsHolder)
     TabListLayout.Padding = UDim.new(0, 6)
 
-    -- Нижняя карточка профиля игрока (Лицо игрока, ник вверху, время ключа внизу)
     local ProfileCard = Instance.new("Frame", Sidebar)
     ProfileCard.Size = UDim2.new(1, -20, 0, 52)
     ProfileCard.Position = UDim2.new(0, 10, 1, -76)
@@ -552,8 +500,9 @@ function CreateController:Window(options)
     AvatarImg.BackgroundColor3 = Library.Theme.Background
     Instance.new("UICorner", AvatarImg).CornerRadius = UDim.new(1, 0)
     task.spawn(function()
-        local thumb = Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
-        AvatarImg.Image = thumb
+        pcall(function()
+            AvatarImg.Image = Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+        end)
     end)
 
     local PlayerNameLbl = Instance.new("TextLabel", ProfileCard)
@@ -576,7 +525,6 @@ function CreateController:Window(options)
     KeyTimerLbl.TextXAlignment = Enum.TextXAlignment.Left
     KeyTimerLbl.Text = "Key: 23:59:59"
 
-    -- Обновление таймера ключа в реальном времени
     task.spawn(function()
         while MainFrame and MainFrame.Parent do
             local rem = math.max(0, Library.KeyExpiryTimestamp - os.time())
@@ -598,9 +546,6 @@ function CreateController:Window(options)
     VersionLbl.TextXAlignment = Enum.TextXAlignment.Left
     VersionLbl.Text = "v1.0.0"
 
-    -- ==========================================
-    -- ВЕРХНЯЯ ПАНЕЛЬ ОКНА (Топ-бар для перетаскивания, свернуть и закрыть)
-    -- ==========================================
     local TopBar = Instance.new("Frame", MainFrame)
     TopBar.Size = UDim2.new(1, -185, 0, 42)
     TopBar.Position = UDim2.new(0, 185, 0, 0)
@@ -631,7 +576,6 @@ function CreateController:Window(options)
         ScreenGui:Destroy()
     end)
 
-    -- Контейнер страниц вкладок
     local PagesContainer = Instance.new("Frame", MainFrame)
     PagesContainer.Size = UDim2.new(1, -205, 1, -52)
     PagesContainer.Position = UDim2.new(0, 195, 0, 42)
@@ -642,11 +586,9 @@ function CreateController:Window(options)
         FirstTab = true
     }
 
-    -- Вспомогательная функция создания элементов внутри колонки/секции
     local function AttachElementConstructors(containerFrame)
-        local Elements = {}
+        local Elements = {Container = containerFrame}
 
-        -- 1. TOGGLE (С поддержкой привязки Colorpicker и Keybind!)
         function Elements:Toggle(opts)
             local name = opts.Name or "Toggle"
             local flag = opts.Flag or name
@@ -668,7 +610,6 @@ function CreateController:Window(options)
             Lbl.TextXAlignment = Enum.TextXAlignment.Left
             Lbl.Text = name
 
-            -- Переключатель-капсула как на скриншоте
             local SwitchBg = Instance.new("TextButton", Row)
             SwitchBg.Size = UDim2.new(0, 40, 0, 20)
             SwitchBg.Position = UDim2.new(1, -42, 0.5, -10)
@@ -699,7 +640,6 @@ function CreateController:Window(options)
             local ToggleHandle = {}
             local rightOffset = -48
 
-            -- Привязка 2D Colorpicker с HEX к тогглу
             function ToggleHandle:Colorpicker(cpOpts)
                 local cpFlag = cpOpts.Flag or (flag .. "_Color")
                 local defaultCol = cpOpts.Default or Color3.fromRGB(183, 131, 255)
@@ -717,7 +657,6 @@ function CreateController:Window(options)
                 cStroke.Thickness = 1
                 rightOffset = rightOffset - 28
 
-                -- Всплывающая 2D палитра с HEX
                 local PickerWin = Instance.new("Frame", ScreenGui)
                 PickerWin.Size = UDim2.new(0, 210, 0, 195)
                 PickerWin.Visible = false
@@ -826,7 +765,6 @@ function CreateController:Window(options)
                 return ToggleHandle
             end
 
-            -- Привязка Keybind к тогглу
             function ToggleHandle:Keybind(kbOpts)
                 local kbFlag = kbOpts.Flag or (flag .. "_Key")
                 local defaultKey = kbOpts.Default or Enum.KeyCode.Unknown
@@ -871,7 +809,6 @@ function CreateController:Window(options)
             return ToggleHandle
         end
 
-        -- 2. SLIDER
         function Elements:Slider(opts)
             local name = opts.Name or "Slider"
             local flag = opts.Flag or name
@@ -956,7 +893,6 @@ function CreateController:Window(options)
             end)
         end
 
-        -- 3. DROPDOWN
         function Elements:Dropdown(opts)
             local name = opts.Name or "Dropdown"
             local flag = opts.Flag or name
@@ -998,7 +934,7 @@ function CreateController:Window(options)
             ListFrame.Position = UDim2.new(0.45, 0, 0, 34)
             ListFrame.BackgroundColor3 = Library.Theme.Background
             Instance.new("UICorner", ListFrame).CornerRadius = UDim.new(0, 6)
-            local lLayout = Instance.new("UIListLayout", ListFrame)
+            Instance.new("UIListLayout", ListFrame)
 
             local expanded = false
             local function SelectItem(item)
@@ -1029,7 +965,6 @@ function CreateController:Window(options)
             end)
         end
 
-        -- 4. TEXTBOX
         function Elements:Textbox(opts)
             local name = opts.Name or "Textbox"
             local flag = opts.Flag or name
@@ -1076,7 +1011,6 @@ function CreateController:Window(options)
             end
         end
 
-        -- 5. BUTTON
         function Elements:Button(opts)
             local name = opts.Name or "Button"
             local callback = opts.Callback or function() end
@@ -1098,7 +1032,6 @@ function CreateController:Window(options)
             end)
         end
 
-        -- 6. LABEL
         function Elements:Label(opts)
             local text = type(opts) == "string" and opts or (opts.Text or "Label")
             local Lbl = Instance.new("TextLabel", containerFrame)
@@ -1110,6 +1043,7 @@ function CreateController:Window(options)
             Lbl.TextXAlignment = Enum.TextXAlignment.Left
             Lbl.Text = text
             return {
+                Instance = Lbl,
                 SetText = function(_, t) Lbl.Text = t end
             }
         end
@@ -1118,7 +1052,7 @@ function CreateController:Window(options)
     end
 
     -- ==========================================
-    -- СОЗДАНИЕ ВКЛАДКИ (Create:Tab) + БЕСКОНЕЧНЫЕ PAGES
+    -- ВКЛАДКА И БЕСКОНЕЧНЫЕ PAGES
     -- ==========================================
     function WindowObj:Tab(opts)
         local tabName = opts.Name or "Tab"
@@ -1152,13 +1086,11 @@ function CreateController:Window(options)
         NameLbl.TextXAlignment = Enum.TextXAlignment.Left
         NameLbl.Text = tabName
 
-        -- Основная страница вкладки
         local TabPage = Instance.new("Frame", PagesContainer)
         TabPage.Size = UDim2.new(1, 0, 1, 0)
         TabPage.BackgroundTransparency = 1
         TabPage.Visible = WindowObj.FirstTab
 
-        -- Верхняя панель подстраниц (Page 1, Page 2, Page 3...)
         local SubPageBar = Instance.new("ScrollingFrame", TabPage)
         SubPageBar.Size = UDim2.new(1, 0, 0, 30)
         SubPageBar.BackgroundTransparency = 1
@@ -1193,7 +1125,6 @@ function CreateController:Window(options)
 
         local TabObj = {Pages = {}}
 
-        -- Создание бесконечных Pages внутри вкладки (Page 1, Page 2 и т.д.)
         function TabObj:Page(pageOpts)
             local pageTitle = type(pageOpts) == "string" and pageOpts or (pageOpts and pageOpts.Name or ("Page " .. (#TabObj.Pages + 1)))
             local isFirstPage = (#TabObj.Pages == 0)
@@ -1218,8 +1149,8 @@ function CreateController:Window(options)
             PageFrame.BackgroundTransparency = 1
             PageFrame.Visible = isFirstPage
 
-            -- Две колонки карточек (Левая и Правая, как на скриншоте)
             local LeftCol = Instance.new("ScrollingFrame", PageFrame)
+            LeftCol.Name = "LeftCol"
             LeftCol.Size = UDim2.new(0.5, -6, 1, 0)
             LeftCol.BackgroundTransparency = 1
             LeftCol.ScrollBarThickness = 2
@@ -1227,6 +1158,7 @@ function CreateController:Window(options)
             LeftLayout.Padding = UDim.new(0, 10)
 
             local RightCol = Instance.new("ScrollingFrame", PageFrame)
+            RightCol.Name = "RightCol"
             RightCol.Size = UDim2.new(0.5, -6, 1, 0)
             RightCol.Position = UDim2.new(0.5, 6, 0, 0)
             RightCol.BackgroundTransparency = 1
@@ -1296,14 +1228,12 @@ function CreateController:Window(options)
             return PageObj
         end
 
-        -- Если пользователь создает Section напрямую в Tab (без вызова :Page), автоматически создается Page 1
         function TabObj:Section(secOpts)
             if #TabObj.Pages == 0 then
                 TabObj:Page({Name = "Page 1"})
             end
             local firstPageFrame = TabObj.Pages[1].Frame
-            local targetCol = (secOpts.Side == "Right") and firstPageFrame:GetChildren()[2] or firstPageFrame:GetChildren()[1]
-
+            local targetCol = (secOpts.Side == "Right") and firstPageFrame.RightCol or firstPageFrame.LeftCol
             local Card = Instance.new("Frame", targetCol)
             Card.Size = UDim2.new(1, 0, 0, 44)
             Card.BackgroundColor3 = Library.Theme.Card
@@ -1349,7 +1279,7 @@ function CreateController:Window(options)
     end
 
     -- ==========================================
-    -- СПЕЦИАЛЬНАЯ ВКЛАДКА ESP + 3D PREVIEW (Esp:TabESP)
+    -- ИСПРАВЛЕННАЯ ВКЛАДКА ESP + 3D AVATAR PREVIEW
     -- ==========================================
     function WindowObj:TabESP(opts)
         local espTab = WindowObj:Tab({
@@ -1361,7 +1291,7 @@ function CreateController:Window(options)
         local leftSec = mainPage:Section({Name = "ESP Settings", Side = "Left"})
         local rightSec = mainPage:Section({Name = "3D Avatar Preview", Side = "Right"})
 
-        -- Настройки ESP слева (все привязаны к Library.Flags для JSON конфига!)
+        -- Левая колонка: настройки ESP
         local tBox = leftSec:Toggle({Name = "Box ESP", Flag = "ESP_Box", Default = true})
         tBox:Colorpicker({Flag = "ESP_BoxColor", Default = Color3.fromRGB(183, 131, 255)})
 
@@ -1383,10 +1313,11 @@ function CreateController:Window(options)
         leftSec:Toggle({Name = "Team Check", Flag = "ESP_TeamCheck", Default = true})
         leftSec:Toggle({Name = "Dead Check", Flag = "ESP_DeadCheck", Default = true})
 
-        -- Справа: 3D моделька вашего аватара в ViewportFrame + интерактивный ESP Preview
-        local PreviewHolder = Instance.new("Frame", rightSec:Label("").Parent)
-        PreviewHolder.Size = UDim2.new(1, 0, 0, 325)
+        -- Правая колонка: 3D моделька аватара + ESP Preview (родитель — rightSec.Container!)
+        local PreviewHolder = Instance.new("Frame", rightSec.Container)
+        PreviewHolder.Size = UDim2.new(1, 0, 0, 340)
         PreviewHolder.BackgroundColor3 = Library.Theme.Background
+        PreviewHolder.ClipsDescendants = true
         Instance.new("UICorner", PreviewHolder).CornerRadius = UDim.new(0, 8)
         local pvStroke = Instance.new("UIStroke", PreviewHolder)
         pvStroke.Color = Library.Theme.Stroke
@@ -1394,47 +1325,67 @@ function CreateController:Window(options)
         local Viewport = Instance.new("ViewportFrame", PreviewHolder)
         Viewport.Size = UDim2.new(1, 0, 1, 0)
         Viewport.BackgroundTransparency = 1
+        Viewport.Ambient = Color3.fromRGB(180, 180, 200)
+        Viewport.LightColor = Color3.fromRGB(255, 255, 255)
+        Viewport.LightDirection = Vector3.new(-1, -1, -1)
+
+        local World = Instance.new("WorldModel", Viewport)
 
         local Cam = Instance.new("Camera", Viewport)
-        Cam.CFrame = CFrame.new(Vector3.new(0, 2.5, 6.2), Vector3.new(0, 2.2, 0))
+        Cam.CFrame = CFrame.new(Vector3.new(0, 2.7, 6.2), Vector3.new(0, 2.4, 0))
         Viewport.CurrentCamera = Cam
 
-        -- Загружаем 3D модельку текущего игрока в ViewportFrame
+        -- Загрузка 3D модельки вашего аватара
         task.spawn(function()
-            local charModel = Players:CreateHumanoidModelFromUserId(LocalPlayer.UserId)
-            charModel.Parent = Viewport
-            if charModel.PrimaryPart then
-                charModel:SetPrimaryPartCFrame(CFrame.new(0, 0, 0) * CFrame.Angles(0, math.rad(180), 0))
+            local ok, charModel = pcall(function()
+                return Players:CreateHumanoidModelFromUserId(LocalPlayer.UserId)
+            end)
+            if not ok or not charModel then
+                if LocalPlayer.Character then
+                    LocalPlayer.Character.Archivable = true
+                    charModel = LocalPlayer.Character:Clone()
+                end
+            end
+            if charModel then
+                charModel.Parent = World
+                if charModel.PrimaryPart then
+                    charModel:PivotTo(CFrame.new(0, 0, 0) * CFrame.Angles(0, math.rad(180), 0))
+                end
             end
         end)
 
-        -- Слой отрисовки элементов ESP поверх 3D модельки в превью
+        -- Слой отрисовки ESP поверх 3D модельки
         local Overlay = Instance.new("Frame", PreviewHolder)
         Overlay.Size = UDim2.new(1, 0, 1, 0)
         Overlay.BackgroundTransparency = 1
+        Overlay.ZIndex = 5
 
-        -- Box Filled с эффектом подсвечивания посередине
         local BoxFill = Instance.new("Frame", Overlay)
-        BoxFill.Size = UDim2.new(0, 110, 0, 210)
+        BoxFill.Size = UDim2.new(0, 115, 0, 215)
         BoxFill.AnchorPoint = Vector2.new(0.5, 0.5)
         BoxFill.Position = UDim2.new(0.5, 0, 0.5, 0)
         BoxFill.BackgroundColor3 = Color3.fromRGB(183, 131, 255)
-        BoxFill.BackgroundTransparency = 0.65
+        BoxFill.BackgroundTransparency = 0.5
         BoxFill.BorderSizePixel = 0
 
         local FillGrad = Instance.new("UIGradient", BoxFill)
+        FillGrad.Rotation = 90
         FillGrad.Transparency = NumberSequence.new({
-            NumberSequenceKeypoint.new(0, 0.85),
+            NumberSequenceKeypoint.new(0, 0.88),
             NumberSequenceKeypoint.new(0.5, 0.35),
-            NumberSequenceKeypoint.new(1, 0.85)
+            NumberSequenceKeypoint.new(1, 0.88)
         })
 
-        -- Обычный Box + Outline
-        local BoxOutline = Instance.new("UIStroke", BoxFill)
-        BoxOutline.Thickness = 2
-        BoxOutline.Color = Color3.fromRGB(183, 131, 255)
+        -- Внешний чёрный Outline + основной контур Box
+        local OuterBlackStroke = Instance.new("UIStroke", BoxFill)
+        OuterBlackStroke.Thickness = 3
+        OuterBlackStroke.Color = Color3.new(0, 0, 0)
 
-        -- Corners (4 угла)
+        local BoxStroke = Instance.new("UIStroke", BoxFill)
+        BoxStroke.Thickness = 1.5
+        BoxStroke.Color = Color3.fromRGB(183, 131, 255)
+
+        -- Corners (угловой бокс)
         local CornersFolder = Instance.new("Folder", BoxFill)
         local cornerLines = {}
         local cornerConfigs = {
@@ -1449,14 +1400,17 @@ function CreateController:Window(options)
             line.Size = cfg[2]
             line.BorderSizePixel = 0
             line.BackgroundColor3 = Color3.fromRGB(183, 131, 255)
-            table.insert(cornerLines, line)
+            local cOut = Instance.new("UIStroke", line)
+            cOut.Thickness = 1
+            cOut.Color = Color3.new(0, 0, 0)
+            table.insert(cornerLines, {Line = line, Stroke = cOut})
         end
 
         -- Health Bar + Health Text
         local HpBg = Instance.new("Frame", Overlay)
-        HpBg.Size = UDim2.new(0, 4, 0, 210)
-        HpBg.Position = UDim2.new(0.5, -63, 0.5, -105)
-        HpBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        HpBg.Size = UDim2.new(0, 4, 0, 215)
+        HpBg.Position = UDim2.new(0.5, -66, 0.5, -107)
+        HpBg.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
         HpBg.BorderSizePixel = 0
 
         local HpFill = Instance.new("Frame", HpBg)
@@ -1466,30 +1420,30 @@ function CreateController:Window(options)
         HpFill.BorderSizePixel = 0
 
         local HpText = Instance.new("TextLabel", Overlay)
-        HpText.Size = UDim2.new(0, 40, 0, 14)
-        HpText.Position = UDim2.new(0.5, -95, 0.5, -80)
+        HpText.Size = UDim2.new(0, 44, 0, 14)
+        HpText.Position = UDim2.new(0.5, -112, 0.5, -80)
         HpText.BackgroundTransparency = 1
         HpText.Font = Library.Font
         HpText.TextSize = 11
         HpText.TextColor3 = Color3.fromRGB(0, 255, 106)
         HpText.Text = "85 HP"
 
-        -- Tracer Line в превью
+        -- Tracer Line
         local TracerLine = Instance.new("Frame", Overlay)
         TracerLine.AnchorPoint = Vector2.new(0.5, 0.5)
         TracerLine.BackgroundColor3 = Color3.fromRGB(183, 131, 255)
         TracerLine.BorderSizePixel = 0
 
-        -- Skeleton ESP в превью (линии позвоночника, рук и ног)
+        -- Skeleton ESP
         local SkelFolder = Instance.new("Folder", Overlay)
         local skelParts = {
-            {UDim2.new(0.5, -1, 0.5, -65), UDim2.new(0, 2, 0, 75)},   -- Позвоночник
-            {UDim2.new(0.5, -28, 0.5, -52), UDim2.new(0, 56, 0, 2)},  -- Плечи
-            {UDim2.new(0.5, -28, 0.5, -52), UDim2.new(0, 2, 0, 55)},  -- Левая рука
-            {UDim2.new(0.5, 26, 0.5, -52), UDim2.new(0, 2, 0, 55)},   -- Правая рука
-            {UDim2.new(0.5, -16, 0.5, 10), UDim2.new(0, 32, 0, 2)},   -- Таз
-            {UDim2.new(0.5, -16, 0.5, 10), UDim2.new(0, 2, 0, 75)},   -- Левая нога
-            {UDim2.new(0.5, 14, 0.5, 10), UDim2.new(0, 2, 0, 75)}     -- Правая нога
+            {UDim2.new(0.5, -1, 0.5, -65), UDim2.new(0, 2, 0, 75)},
+            {UDim2.new(0.5, -28, 0.5, -52), UDim2.new(0, 56, 0, 2)},
+            {UDim2.new(0.5, -28, 0.5, -52), UDim2.new(0, 2, 0, 55)},
+            {UDim2.new(0.5, 26, 0.5, -52), UDim2.new(0, 2, 0, 55)},
+            {UDim2.new(0.5, -16, 0.5, 10), UDim2.new(0, 32, 0, 2)},
+            {UDim2.new(0.5, -16, 0.5, 10), UDim2.new(0, 2, 0, 75)},
+            {UDim2.new(0.5, 14, 0.5, 10), UDim2.new(0, 2, 0, 75)}
         }
         local skelLines = {}
         for _, sp in ipairs(skelParts) do
@@ -1500,12 +1454,13 @@ function CreateController:Window(options)
             table.insert(skelLines, sl)
         end
 
-        -- Живое обновление ESP Preview каждый кадр
+        -- Обновление превью в реальном времени
         RunService.RenderStepped:Connect(function()
             if not Overlay or not Overlay.Parent then return end
 
             local boxOn = Library.Flags["ESP_Box"]
             local boxMethod = Library.Flags["ESP_BoxMethod"]
+            local boxOutlineOn = Library.Flags["ESP_BoxOutline"]
             local boxCol = Library.Flags["ESP_BoxColor"] or Color3.fromRGB(183, 131, 255)
             local boxFillOn = Library.Flags["ESP_BoxFilled"]
 
@@ -1513,12 +1468,14 @@ function CreateController:Window(options)
             BoxFill.BackgroundTransparency = boxFillOn and 0.45 or 1
             BoxFill.BackgroundColor3 = boxCol
 
-            BoxOutline.Enabled = (boxOn and boxMethod == "Box")
-            BoxOutline.Color = boxCol
+            BoxStroke.Enabled = (boxOn and boxMethod == "Box")
+            BoxStroke.Color = boxCol
+            OuterBlackStroke.Enabled = (boxOn and boxMethod == "Box" and boxOutlineOn)
 
             for _, cl in ipairs(cornerLines) do
-                cl.Visible = (boxOn and boxMethod == "Corners")
-                cl.BackgroundColor3 = boxCol
+                cl.Line.Visible = (boxOn and boxMethod == "Corners")
+                cl.Line.BackgroundColor3 = boxCol
+                cl.Stroke.Enabled = boxOutlineOn
             end
 
             HpBg.Visible = Library.Flags["ESP_HealthBar"]
@@ -1537,11 +1494,11 @@ function CreateController:Window(options)
                 TracerLine.BackgroundColor3 = Library.Flags["ESP_TracerColor"] or Color3.fromRGB(183, 131, 255)
                 local origin = Library.Flags["ESP_TracerOrigin"]
                 local pStart = Vector2.new(Overlay.AbsoluteSize.X / 2, Overlay.AbsoluteSize.Y)
-                local pEnd = Vector2.new(Overlay.AbsoluteSize.X / 2, Overlay.AbsoluteSize.Y / 2 + 105)
+                local pEnd = Vector2.new(Overlay.AbsoluteSize.X / 2, Overlay.AbsoluteSize.Y / 2 + 107)
 
                 if origin == "Top" then
                     pStart = Vector2.new(Overlay.AbsoluteSize.X / 2, 0)
-                    pEnd = Vector2.new(Overlay.AbsoluteSize.X / 2, Overlay.AbsoluteSize.Y / 2 - 105)
+                    pEnd = Vector2.new(Overlay.AbsoluteSize.X / 2, Overlay.AbsoluteSize.Y / 2 - 107)
                 elseif origin == "Mouse" then
                     pStart = Vector2.new(
                         math.clamp(Mouse.X - Overlay.AbsolutePosition.X, 0, Overlay.AbsoluteSize.X),
@@ -1561,7 +1518,7 @@ function CreateController:Window(options)
     end
 
     -- ==========================================
-    -- ВКЛАДКА КОНФИГОВ, ТЕМЫ И КЕЙБИНДОВ (Addconftab)
+    -- ВКЛАДКА КОНФИГОВ (Addconftab)
     -- ==========================================
     function WindowObj:Addconftab(opts)
         local confTab = WindowObj:Tab({
@@ -1586,7 +1543,6 @@ function CreateController:Window(options)
             Callback = function(v) cfgName = v end
         })
 
-        -- Сохранение всех флагов в JSON файл (например: {"Test": true})
         cfgSec:Button({
             Name = "Save Config (JSON)",
             Callback = function()
@@ -1610,7 +1566,6 @@ function CreateController:Window(options)
             end
         })
 
-        -- Загрузка JSON файла и автоматическое включение тогглов/слайдеров/цветов в UI
         cfgSec:Button({
             Name = "Load Config (JSON)",
             Callback = function()
@@ -1637,7 +1592,6 @@ function CreateController:Window(options)
             end
         })
 
-        -- Кастомизация цветов UI (Background, Accent, Text)
         local tAccent = themeSec:Toggle({Name = "Custom Accent", Default = true})
         tAccent:Colorpicker({
             Default = Library.Theme.Accent,
@@ -1664,7 +1618,6 @@ function CreateController:Window(options)
             end
         })
 
-        -- Список активных кейбиндов
         local bindsLbl = bindSec:Label("All keybinds update automatically.")
         task.spawn(function()
             while MainFrame and MainFrame.Parent do
@@ -1684,14 +1637,21 @@ function CreateController:Window(options)
         return confTab
     end
 
+    Library.ActiveWindow = WindowObj
     return WindowObj
 end
 
--- Возвращаем удобные контроллеры для синтаксиса Create:Window, Add:Slider, add:keysystem, Esp:TabESP
+-- Поддержка вызова Esp:TabESP({Name = "Visuals"}) напрямую
+function EspController:TabESP(opts)
+    if Library.ActiveWindow then
+        return Library.ActiveWindow:TabESP(opts)
+    end
+end
+
 return {
     Library = Library,
     Create = CreateController,
     Add = AddController,
     add = AddController,
-    Esp = WindowObj
+    Esp = EspController
 }
