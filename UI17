@@ -1,12 +1,12 @@
 --[[
-    LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX) - FULL MERGED VERSION
+    LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX) - FULL MERGED & FIXED VERSION
     - Шрифт: Enum.Font.Arcade
     - Переливающийся UIStroke ("змейка") на окне, нотифи, ватермарке и мобильной кнопке
     - Анимированные уведомления снизу от центра (печатная машинка + сдвиг вниз + таймер-полоса)
     - 2D HSV Колорпикер с вводом HEX
     - Система ключей (add:keysystem) с таймером в часах и отображением профиля игрока
     - Поддержка бесконечных Pages (Page 1, Page 2, ...)
-    - Вкладка ESP (Esp:TabESP / Window:TabESP) с живым 3D-превью аватара (вращение мышкой/пальцем) и рабочим World ESP
+    - Вкладка ESP (Esp:TabESP / Window:TabESP) с живым 3D-превью аватара (вращение мышкой/пальцем) и точным World ESP (IgnoreGuiInset + R6/R15 Skeleton)
     - Система JSON-конфигов (Addconftab) + кастомизация цветов UI и список кейбиндов
 ]]
 
@@ -124,6 +124,7 @@ end
 
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "LemonModernUI"
+ScreenGui.IgnoreGuiInset = true
 ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function() ScreenGui.Parent = CoreGui end)
@@ -226,7 +227,7 @@ function Library:CreateWatermark(options)
 
     local WmFrame = Instance.new("Frame", ScreenGui)
     WmFrame.Size = UDim2.new(0, 260, 0, 34)
-    WmFrame.Position = UDim2.new(0, 20, 0, 20)
+    WmFrame.Position = UDim2.new(0, 20, 0, 48)
     WmFrame.BackgroundColor3 = Library.Theme.Background
     WmFrame.BackgroundTransparency = 0.1
     Instance.new("UICorner", WmFrame).CornerRadius = UDim.new(0, 8)
@@ -1292,7 +1293,7 @@ function CreateController:Window(options)
     end
 
     -- ==========================================
-    -- ВКЛАДКА ESP + 3D PREVIEW (С ВРАЩЕНИЕМ) + WORLD ESP
+    -- ВКЛАДКА ESP + 3D PREVIEW (С ВРАЩЕНИЕМ) + ТОЧНЫЙ WORLD ESP
     -- ==========================================
     function WindowObj:TabESP(opts)
         local espTab = WindowObj:Tab({
@@ -1507,7 +1508,7 @@ function CreateController:Window(options)
         end
 
         -- ==========================================
-        -- WORLD ESP НА ВСЕХ ИГРОКОВ В ИГРЕ
+        -- ТОЧНЫЙ WORLD ESP НА ВСЕХ ИГРОКОВ В ИГРЕ
         -- ==========================================
         local WorldESPHolder = Instance.new("Folder", ScreenGui)
         WorldESPHolder.Name = "WorldESPElements"
@@ -1574,7 +1575,7 @@ function CreateController:Window(options)
             tracer.BorderSizePixel = 0
 
             local skel = {}
-            for i = 1, 6 do
+            for i = 1, 10 do
                 local s = Instance.new("Frame", container)
                 s.AnchorPoint = Vector2.new(0.5, 0.5)
                 s.BorderSizePixel = 0
@@ -1673,7 +1674,7 @@ function CreateController:Window(options)
                 end
             end
 
-            -- 2. Обновление World ESP на игроков
+            -- 2. Точное обновление World ESP на игроков
             if not cam then return end
             for plr, esp in pairs(PlayerESPObjects) do
                 local char = plr.Character
@@ -1689,19 +1690,49 @@ function CreateController:Window(options)
                     continue
                 end
 
-                local topPos, onScreenTop = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 0.8, 0))
-                local botPos, onScreenBot = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.0, 0))
+                -- Вычисляем точные 2D-границы по всем BasePart персонажа
+                local minX, minY = math.huge, math.huge
+                local maxX, maxY = -math.huge, -math.huge
+                local anyVisible = false
 
-                if not (onScreenTop or onScreenBot) or topPos.Z <= 0 then
+                for _, part in ipairs(char:GetChildren()) do
+                    if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+                        local cf = part.CFrame
+                        local size = part.Size * 0.5
+                        local corners3D = {
+                            cf * Vector3.new(-size.X, -size.Y, -size.Z),
+                            cf * Vector3.new( size.X, -size.Y, -size.Z),
+                            cf * Vector3.new(-size.X,  size.Y, -size.Z),
+                            cf * Vector3.new( size.X,  size.Y, -size.Z),
+                            cf * Vector3.new(-size.X, -size.Y,  size.Z),
+                            cf * Vector3.new( size.X, -size.Y,  size.Z),
+                            cf * Vector3.new(-size.X,  size.Y,  size.Z),
+                            cf * Vector3.new( size.X,  size.Y,  size.Z),
+                        }
+                        for _, corner in ipairs(corners3D) do
+                            local pos, onScreen = cam:WorldToViewportPoint(corner)
+                            if pos.Z > 0 then
+                                if onScreen then anyVisible = true end
+                                if pos.X < minX then minX = pos.X end
+                                if pos.Y < minY then minY = pos.Y end
+                                if pos.X > maxX then maxX = pos.X end
+                                if pos.Y > maxY then maxY = pos.Y end
+                            end
+                        end
+                    end
+                end
+
+                if not anyVisible or minX == math.huge then
                     HidePlayerESP(esp)
                     continue
                 end
 
-                local height = math.abs(botPos.Y - topPos.Y)
-                local width = height * 0.55
-                local x = topPos.X - width / 2
-                local y = topPos.Y
+                local x = minX
+                local y = minY
+                local width = math.max(12, maxX - minX)
+                local height = math.max(20, maxY - minY)
 
+                -- Бокс и заливка
                 esp.Box.Visible = boxOn or boxFillOn
                 esp.Box.Position = UDim2.new(0, x, 0, y)
                 esp.Box.Size = UDim2.new(0, width, 0, height)
@@ -1712,6 +1743,7 @@ function CreateController:Window(options)
                 esp.OutColor.Color = boxCol
                 esp.OutBlack.Enabled = (boxOn and boxMethod == "Box" and boxOutlineOn)
 
+                -- Уголки (Corners)
                 local cLen = math.clamp(width * 0.25, 6, 22)
                 local cPositions = {
                     {UDim2.new(0,0,0,0), UDim2.new(0,cLen,0,2)}, {UDim2.new(0,0,0,0), UDim2.new(0,2,0,cLen)},
@@ -1727,6 +1759,7 @@ function CreateController:Window(options)
                     cData.Stroke.Enabled = boxOutlineOn
                 end
 
+                -- Полоска HP и текст
                 local hpRatio = hum and math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1) or 1
                 esp.HpBg.Visible = hpBarOn
                 esp.HpBg.Position = UDim2.new(0, x - 6, 0, y)
@@ -1741,37 +1774,54 @@ function CreateController:Window(options)
                 esp.HpTxt.Position = UDim2.new(0, x - 44, 0, y + (1 - hpRatio) * height - 6)
                 esp.HpTxt.Size = UDim2.new(0, 36, 0, 14)
 
+                -- Трейсер к центру бокса
                 if tracerOn then
                     local vpSize = cam.ViewportSize
                     local startVec = Vector2.new(vpSize.X / 2, vpSize.Y)
+                    local endVec = Vector2.new(x + width / 2, y + height)
                     if tracerOrigin == "Top" then
                         startVec = Vector2.new(vpSize.X / 2, 0)
+                        endVec = Vector2.new(x + width / 2, y)
                     elseif tracerOrigin == "Mouse" then
                         startVec = UserInputService:GetMouseLocation()
                     end
-                    Draw2DLine(esp.Tracer, startVec, Vector2.new(topPos.X, botPos.Y), tracerCol, 1.5)
+                    Draw2DLine(esp.Tracer, startVec, endVec, tracerCol, 1.5)
                 else
                     esp.Tracer.Visible = false
                 end
 
+                -- Анатомический скелет (R15 + R6)
                 if skelOn then
-                    local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-                    local pelvis = char:FindFirstChild("LowerTorso") or torso
-                    local lArm = char:FindFirstChild("LeftHand") or char:FindFirstChild("Left Arm")
-                    local rArm = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
-                    local lLeg = char:FindFirstChild("LeftFoot") or char:FindFirstChild("Left Leg")
-                    local rLeg = char:FindFirstChild("RightFoot") or char:FindFirstChild("Right Leg")
+                    local bones = {}
+                    if char:FindFirstChild("UpperTorso") then
+                        -- R15
+                        bones = {
+                            {head, char:FindFirstChild("UpperTorso")},
+                            {char:FindFirstChild("UpperTorso"), char:FindFirstChild("LowerTorso")},
+                            {char:FindFirstChild("UpperTorso"), char:FindFirstChild("LeftUpperArm")},
+                            {char:FindFirstChild("LeftUpperArm"), char:FindFirstChild("LeftLowerArm")},
+                            {char:FindFirstChild("UpperTorso"), char:FindFirstChild("RightUpperArm")},
+                            {char:FindFirstChild("RightUpperArm"), char:FindFirstChild("RightLowerArm")},
+                            {char:FindFirstChild("LowerTorso"), char:FindFirstChild("LeftUpperLeg")},
+                            {char:FindFirstChild("LeftUpperLeg"), char:FindFirstChild("LeftLowerLeg")},
+                            {char:FindFirstChild("LowerTorso"), char:FindFirstChild("RightUpperLeg")},
+                            {char:FindFirstChild("RightUpperLeg"), char:FindFirstChild("RightLowerLeg")}
+                        }
+                    else
+                        -- R6
+                        local torso = char:FindFirstChild("Torso")
+                        bones = {
+                            {head, torso},
+                            {torso, char:FindFirstChild("Left Arm")},
+                            {torso, char:FindFirstChild("Right Arm")},
+                            {torso, char:FindFirstChild("Left Leg")},
+                            {torso, char:FindFirstChild("Right Leg")}
+                        }
+                    end
 
-                    local bones = {
-                        {head, torso},
-                        {torso, pelvis},
-                        {torso, lArm},
-                        {torso, rArm},
-                        {pelvis, lLeg},
-                        {pelvis, rLeg}
-                    }
-                    for i, pair in ipairs(bones) do
-                        if pair[1] and pair[2] then
+                    for i = 1, 10 do
+                        local pair = bones[i]
+                        if pair and pair[1] and pair[2] then
                             local pA, vA = cam:WorldToViewportPoint(pair[1].Position)
                             local pB, vB = cam:WorldToViewportPoint(pair[2].Position)
                             if vA and vB and pA.Z > 0 and pB.Z > 0 then
