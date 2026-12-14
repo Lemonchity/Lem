@@ -2,14 +2,18 @@
     LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX) - FULL MERGED VERSION
     - Шрифт: Enum.Font.Arcade
     - Переливающийся UIStroke ("змейка") на окне, нотифи, ватермарке, HUD кейбиндов и мобильной кнопке
-    - Кейбинды с шестерёнкой режимов (Toggle / Hold / Always On), подсветкой активного состояния и плавающим окном Active Keybinds
+    - Кейбинды с шестерёнкой режимов (Toggle / Hold / Always On), подсветкой активного состояния и плавающим окном всех кейбиндов
     - Анимированные уведомления снизу от центра (печатная машинка + сдвиг вниз + таймер-полоса)
     - 2D HSV Колорпикер с вводом HEX
     - Обычный и Multi Dropdown (Multi = true, Limit = N)
     - Система ключей (add:keysystem) с таймером в часах и отображением профиля игрока
     - Поддержка бесконечных Pages (Page 1, Page 2, ...)
-    - Вкладка ESP (Esp:TabESP / Window:TabESP) с 3D-превью, Box, Tracer, Health, Skeleton, Nickname ESP и Item ESP
-    - Система JSON-конфигов (Addconftab) + кастомизация цветов UI и управление Active Keybinds
+    - Вкладка ESP (Esp:TabESP / Window:TabESP):
+        * 3D-превью аватара с вращением
+        * Box (Corners / Box / Outline / Filled Glow), Nickname ESP, Item ESP, Tracer ESP, Skeleton ESP
+        * Динамический цвет Health Bar от уровня HP (Зелёный -> Жёлтый -> Красный)
+        * Плавное затухание (Fade-Out) ESP при смерти, пропаже гуманоида или выходе игрока
+    - Система JSON-конфигов (Addconftab) + кастомизация цветов UI и управление Keybinds HUD
 ]]
 
 local TweenService = game:GetService("TweenService")
@@ -97,6 +101,18 @@ local function HexToColor(hex)
     return nil
 end
 
+local function GetDynamicHealthColor(ratio)
+    ratio = math.clamp(ratio, 0, 1)
+    local lowCol = Color3.fromRGB(255, 50, 50)
+    local midCol = Color3.fromRGB(255, 220, 40)
+    local highCol = Color3.fromRGB(0, 255, 106)
+    if ratio < 0.5 then
+        return lowCol:Lerp(midCol, ratio * 2)
+    else
+        return midCol:Lerp(highCol, (ratio - 0.5) * 2)
+    end
+end
+
 local function MakeDraggable(topBar, target)
     local dragging, dragInput, dragStart, startPos
     topBar.InputBegan:Connect(function(input)
@@ -135,11 +151,11 @@ pcall(function() ScreenGui.Parent = CoreGui end)
 if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
 
 -- ==========================================
--- ПЛАВАЮЩЕЕ МЕНЮ АКТИВНЫХ КЕЙБИНДОВ (ACTIVE KEYBINDS HUD)
+-- ПЛАВАЮЩЕЕ МЕНЮ ВСЕХ КЕЙБИНДОВ (KEYBINDS HUD)
 -- ==========================================
 local KeybindHUD = Instance.new("Frame", ScreenGui)
-KeybindHUD.Name = "ActiveKeybindsHUD"
-KeybindHUD.Size = UDim2.new(0, 215, 0, 34)
+KeybindHUD.Name = "KeybindsHUD"
+KeybindHUD.Size = UDim2.new(0, 225, 0, 34)
 KeybindHUD.Position = UDim2.new(0, 20, 0, 95)
 KeybindHUD.BackgroundColor3 = Library.Theme.Background
 KeybindHUD.BackgroundTransparency = 0.08
@@ -156,7 +172,7 @@ KbHudTitle.Font = Library.Font
 KbHudTitle.TextSize = 14
 KbHudTitle.TextColor3 = Library.Theme.AccentSecondary
 KbHudTitle.TextXAlignment = Enum.TextXAlignment.Left
-KbHudTitle.Text = "ACTIVE KEYBINDS"
+KbHudTitle.Text = "KEYBINDS LIST"
 
 local KbHudDivider = Instance.new("Frame", KeybindHUD)
 KbHudDivider.Size = UDim2.new(1, -20, 0, 1)
@@ -177,62 +193,62 @@ local function RefreshActiveKeybindsHUD()
     if not KeybindHUD or not KeybindHUD.Parent then return end
     KeybindHUD.Visible = Library.KeybindListVisible
 
-    local activeCount = 0
+    local totalCount = 0
     for name, data in pairs(Library.Keybinds) do
         local isActive = Library.Flags[data.ToggleFlag] == true
         local keyObj = Library.Flags[data.Flag]
         local mode = Library.Flags[data.ModeFlag] or "Toggle"
 
-        local hasValidBinding = (mode == "Always On") or (keyObj and keyObj ~= Enum.KeyCode.Unknown)
+        totalCount = totalCount + 1
+        local row = KbHudRows[name]
+        if not row then
+            row = Instance.new("Frame", KbHudList)
+            row.Size = UDim2.new(1, 0, 0, 18)
+            row.BackgroundTransparency = 1
 
-        if isActive and hasValidBinding then
-            activeCount = activeCount + 1
-            local row = KbHudRows[name]
-            if not row then
-                row = Instance.new("Frame", KbHudList)
-                row.Size = UDim2.new(1, 0, 0, 18)
-                row.BackgroundTransparency = 1
+            local leftTxt = Instance.new("TextLabel", row)
+            leftTxt.Name = "Left"
+            leftTxt.Size = UDim2.new(0.55, 0, 1, 0)
+            leftTxt.BackgroundTransparency = 1
+            leftTxt.Font = Library.Font
+            leftTxt.TextSize = 12
+            leftTxt.TextXAlignment = Enum.TextXAlignment.Left
+            leftTxt.TextTruncate = Enum.TextTruncate.AtEnd
 
-                local leftTxt = Instance.new("TextLabel", row)
-                leftTxt.Name = "Left"
-                leftTxt.Size = UDim2.new(0.6, 0, 1, 0)
-                leftTxt.BackgroundTransparency = 1
-                leftTxt.Font = Library.Font
-                leftTxt.TextSize = 12
-                leftTxt.TextXAlignment = Enum.TextXAlignment.Left
+            local rightTxt = Instance.new("TextLabel", row)
+            rightTxt.Name = "Right"
+            rightTxt.Size = UDim2.new(0.45, 0, 1, 0)
+            rightTxt.Position = UDim2.new(0.55, 0, 0, 0)
+            rightTxt.BackgroundTransparency = 1
+            rightTxt.Font = Library.Font
+            rightTxt.TextSize = 11
+            rightTxt.TextXAlignment = Enum.TextXAlignment.Right
 
-                local rightTxt = Instance.new("TextLabel", row)
-                rightTxt.Name = "Right"
-                rightTxt.Size = UDim2.new(0.4, 0, 1, 0)
-                rightTxt.Position = UDim2.new(0.6, 0, 0, 0)
-                rightTxt.BackgroundTransparency = 1
-                rightTxt.Font = Library.Font
-                rightTxt.TextSize = 11
-                rightTxt.TextXAlignment = Enum.TextXAlignment.Right
-
-                KbHudRows[name] = row
-            end
-
-            row.Visible = true
-            row.Left.Text = name
-            row.Left.TextColor3 = Library.Theme.Text
-
-            local modeTag = (mode == "Hold" and "HOLD") or (mode == "Always On" and "ALWAYS") or (keyObj and keyObj.Name or "ON")
-            row.Right.Text = "[" .. modeTag .. "]"
-            row.Right.TextColor3 = Library.Theme.AccentSecondary
-        else
-            if KbHudRows[name] then
-                KbHudRows[name].Visible = false
-            end
+            KbHudRows[name] = row
         end
+
+        row.Visible = true
+        row.Left.Text = name
+        row.Left.TextColor3 = isActive and Library.Theme.Text or Library.Theme.SubText
+
+        local keyName = (keyObj and keyObj ~= Enum.KeyCode.Unknown) and keyObj.Name or "None"
+        if mode == "Always On" then
+            row.Right.Text = "[ALWAYS]"
+        elseif mode == "Hold" then
+            row.Right.Text = "[" .. keyName .. " | " .. (isActive and "HOLD" or "OFF") .. "]"
+        else
+            row.Right.Text = "[" .. keyName .. " | " .. (isActive and "ON" or "OFF") .. "]"
+        end
+
+        row.Right.TextColor3 = isActive and Library.Theme.AccentSecondary or Library.Theme.SubText
     end
 
-    if activeCount == 0 then
+    if totalCount == 0 then
         KbHudDivider.Visible = false
-        KeybindHUD.Size = UDim2.new(0, 215, 0, 30)
+        KeybindHUD.Size = UDim2.new(0, 225, 0, 30)
     else
         KbHudDivider.Visible = true
-        KeybindHUD.Size = UDim2.new(0, 215, 0, 38 + activeCount * 22)
+        KeybindHUD.Size = UDim2.new(0, 225, 0, 38 + totalCount * 22)
     end
 end
 
@@ -910,9 +926,6 @@ function CreateController:Window(options)
                 return ToggleHandle
             end
 
-            -- ==========================================
-            -- КЕЙБИНД С ШЕСТЕРЁНКОЙ (HOLD / ALWAYS ON / TOGGLE) И ПОДСВЕТКОЙ
-            -- ==========================================
             function ToggleHandle:Keybind(kbOpts)
                 local kbFlag = kbOpts.Flag or (flag .. "_Key")
                 local modeFlag = kbFlag .. "_Mode"
@@ -922,7 +935,6 @@ function CreateController:Window(options)
                 Library.Flags[kbFlag] = defaultKey
                 Library.Flags[modeFlag] = defaultMode
 
-                -- Кнопка-шестерёнка для выбора режима
                 local GearBtn = Instance.new("TextButton", Row)
                 GearBtn.Size = UDim2.new(0, 20, 0, 20)
                 GearBtn.Position = UDim2.new(1, rightOffset - 20, 0.5, -10)
@@ -936,7 +948,6 @@ function CreateController:Window(options)
                 gStroke.Color = Library.Theme.Stroke
                 rightOffset = rightOffset - 24
 
-                -- Кнопка выбора клавиши с цветовой индикацией активности
                 local BindBtn = Instance.new("TextButton", Row)
                 BindBtn.Size = UDim2.new(0, 56, 0, 20)
                 BindBtn.Position = UDim2.new(1, rightOffset - 56, 0.5, -10)
@@ -949,7 +960,6 @@ function CreateController:Window(options)
                 bStroke.Color = Library.Theme.Stroke
                 rightOffset = rightOffset - 62
 
-                -- Всплывающее меню режимов (Hold, Always On, Toggle)
                 local ModeMenu = Instance.new("Frame", ScreenGui)
                 ModeMenu.Size = UDim2.new(0, 105, 0, 84)
                 ModeMenu.Visible = false
@@ -978,7 +988,6 @@ function CreateController:Window(options)
                         BindBtn.Text = "[" .. curKey.Name .. "]"
                     end
 
-                    -- Цвет активного кейбинда
                     if isActive and (curMode == "Always On" or curKey ~= Enum.KeyCode.Unknown) then
                         Tween(BindBtn, {0.15}, {
                             BackgroundColor3 = Library.Theme.Accent,
@@ -1663,7 +1672,7 @@ function CreateController:Window(options)
     end
 
     -- ==========================================
-    -- ВКЛАДКА ESP + 3D PREVIEW + NICKNAME & ITEM ESP
+    -- ВКЛАДКА ESP + 3D PREVIEW + DYNAMIC HP + FADE-OUT ПРИ СМЕРТИ/ЛИВЕ
     -- ==========================================
     function WindowObj:TabESP(opts)
         local espTab = WindowObj:Tab({
@@ -1695,6 +1704,7 @@ function CreateController:Window(options)
 
         local tHealth = leftSec:Toggle({Name = "Health Bar", Flag = "ESP_HealthBar", Default = true})
         tHealth:Colorpicker({Flag = "ESP_HealthColor", Default = Color3.fromRGB(0, 255, 106)})
+        leftSec:Toggle({Name = "Dynamic Health Color", Flag = "ESP_DynamicHealth", Default = true})
         leftSec:Toggle({Name = "Health Text", Flag = "ESP_HealthText", Default = true})
 
         local tSkel = leftSec:Toggle({Name = "Skeleton ESP", Flag = "ESP_Skeleton", Default = true})
@@ -1900,15 +1910,19 @@ function CreateController:Window(options)
             table.insert(skelLines, sl)
         end
 
+        -- ==========================================
+        -- WORLD ESP С ДИНАМИЧЕСКИМ HP И ПЛАВНЫМ ИСЧЕЗНОВЕНИЕМ (FADE-OUT)
+        -- ==========================================
         local WorldESPHolder = Instance.new("Folder", ScreenGui)
         WorldESPHolder.Name = "WorldESPElements"
         local PlayerESPObjects = {}
 
-        local function Draw2DLine(frame, p1, p2, color, thickness)
+        local function Draw2DLine(frame, p1, p2, color, thickness, transparency)
             local dist = (p2 - p1).Magnitude
             local mid = (p1 + p2) / 2
             frame.Visible = true
             frame.BackgroundColor3 = color
+            frame.BackgroundTransparency = transparency or 0
             frame.Size = UDim2.new(0, dist, 0, thickness or 1.5)
             frame.Position = UDim2.new(0, mid.X, 0, mid.Y)
             frame.Rotation = math.deg(math.atan2(p2.Y - p1.Y, p2.X - p1.X))
@@ -1998,7 +2012,12 @@ function CreateController:Window(options)
                 HpFill = hpBarFill,
                 HpTxt = hpTxt,
                 Tracer = tracer,
-                Skel = skel
+                Skel = skel,
+                FadeAlpha = 0,
+                LeftGame = false,
+                LastBounds = nil,
+                LastHpRatio = 1,
+                LastHpValue = 100
             }
         end
 
@@ -2016,12 +2035,12 @@ function CreateController:Window(options)
         Players.PlayerAdded:Connect(CreatePlayerESP)
         Players.PlayerRemoving:Connect(function(p)
             if PlayerESPObjects[p] then
-                PlayerESPObjects[p].Container:Destroy()
-                PlayerESPObjects[p] = nil
+                -- Помечаем, что игрок вышел: ESP плавно исчезнет и удалится
+                PlayerESPObjects[p].LeftGame = true
             end
         end)
 
-        RunService.RenderStepped:Connect(function()
+        RunService.RenderStepped:Connect(function(dt)
             local cam = workspace.CurrentCamera
             local boxOn = Library.Flags["ESP_Box"]
             local boxMethod = Library.Flags["ESP_BoxMethod"]
@@ -2038,12 +2057,14 @@ function CreateController:Window(options)
             local tracerOrigin = Library.Flags["ESP_TracerOrigin"]
             local hpBarOn = Library.Flags["ESP_HealthBar"]
             local hpTxtOn = Library.Flags["ESP_HealthText"]
-            local hpCol = Library.Flags["ESP_HealthColor"] or Color3.fromRGB(0, 255, 106)
+            local staticHpCol = Library.Flags["ESP_HealthColor"] or Color3.fromRGB(0, 255, 106)
+            local dynamicHpOn = Library.Flags["ESP_DynamicHealth"]
             local skelOn = Library.Flags["ESP_Skeleton"]
             local skelCol = Library.Flags["ESP_SkeletonColor"] or Color3.new(1, 1, 1)
             local teamCheck = Library.Flags["ESP_TeamCheck"]
             local deadCheck = Library.Flags["ESP_DeadCheck"]
 
+            -- 1. Обновление 3D Preview
             if Overlay and Overlay.Parent then
                 BoxFill.Visible = boxOn or boxFillOn
                 BoxFill.BackgroundTransparency = boxFillOn and 0.45 or 1
@@ -2068,10 +2089,11 @@ function CreateController:Window(options)
                     cl.Stroke.Enabled = boxOutlineOn
                 end
 
+                local previewHpColor = dynamicHpOn and GetDynamicHealthColor(0.85) or staticHpCol
                 HpBg.Visible = hpBarOn
-                HpFill.BackgroundColor3 = hpCol
+                HpFill.BackgroundColor3 = previewHpColor
                 HpText.Visible = hpTxtOn
-                HpText.TextColor3 = hpCol
+                HpText.TextColor3 = previewHpColor
 
                 for _, sl in ipairs(skelLines) do
                     sl.Visible = skelOn
@@ -2091,24 +2113,97 @@ function CreateController:Window(options)
                             math.clamp(Mouse.Y - Overlay.AbsolutePosition.Y, 0, Overlay.AbsoluteSize.Y)
                         )
                     end
-                    Draw2DLine(TracerLine, pStart, pEnd, tracerCol, 2)
+                    Draw2DLine(TracerLine, pStart, pEnd, tracerCol, 2, 0)
                 end
             end
 
+            -- 2. Обновление World ESP с плавным исчезновением (Fade-Out)
             if not cam then return end
+            local fadeSpeed = (dt or 0.016) * 3.0
+
             for plr, esp in pairs(PlayerESPObjects) do
-                local char = plr.Character
+                local char = (not esp.LeftGame) and plr.Character or nil
                 local hrp = char and char:FindFirstChild("HumanoidRootPart")
                 local hum = char and char:FindFirstChildOfClass("Humanoid")
                 local head = char and char:FindFirstChild("Head")
 
-                local isSameTeam = teamCheck and (plr.Team ~= nil and plr.Team == LocalPlayer.Team)
+                local isSameTeam = teamCheck and (not esp.LeftGame) and (plr.Team ~= nil and plr.Team == LocalPlayer.Team)
                 local isDead = deadCheck and (not hum or hum.Health <= 0)
 
-                if not char or not hrp or not head or isSameTeam or isDead then
-                    HidePlayerESP(esp)
+                -- Если персонаж пропал, игрок вышел или гуманоид мёртв/отсутствует — запускаем плавное затухание
+                if esp.LeftGame or not char or not hrp or not head or not hum or isSameTeam or isDead then
+                    esp.FadeAlpha = math.max(0, esp.FadeAlpha - fadeSpeed)
+
+                    if esp.FadeAlpha <= 0 or not esp.LastBounds then
+                        HidePlayerESP(esp)
+                        if esp.LeftGame then
+                            esp.Container:Destroy()
+                            PlayerESPObjects[plr] = nil
+                        end
+                        continue
+                    end
+
+                    -- Плавное затухание на последних координатах (LastBounds)
+                    local invAlpha = 1 - esp.FadeAlpha
+                    local b = esp.LastBounds
+                    local hpRatio = isDead and 0 or esp.LastHpRatio
+                    local activeHpCol = dynamicHpOn and GetDynamicHealthColor(hpRatio) or staticHpCol
+
+                    esp.Box.Visible = boxOn or boxFillOn
+                    esp.Box.Position = UDim2.new(0, b.x, 0, b.y)
+                    esp.Box.Size = UDim2.new(0, b.width, 0, b.height)
+                    esp.Box.BackgroundTransparency = boxFillOn and (0.5 + 0.5 * invAlpha) or 1
+                    esp.Box.BackgroundColor3 = boxCol
+
+                    esp.OutColor.Enabled = (boxOn and boxMethod == "Box")
+                    esp.OutColor.Transparency = invAlpha
+                    esp.OutBlack.Enabled = (boxOn and boxMethod == "Box" and boxOutlineOn)
+                    esp.OutBlack.Transparency = invAlpha
+
+                    for _, cData in ipairs(esp.Corners) do
+                        cData.Line.Visible = (boxOn and boxMethod == "Corners")
+                        cData.Line.BackgroundTransparency = invAlpha
+                        cData.Stroke.Enabled = boxOutlineOn
+                        cData.Stroke.Transparency = invAlpha
+                    end
+
+                    esp.NickTxt.Visible = nickOn
+                    esp.NickTxt.TextTransparency = invAlpha
+                    esp.NickTxt.TextStrokeTransparency = 0.2 + 0.8 * invAlpha
+
+                    if esp.ItemTxt.Visible then
+                        esp.ItemTxt.TextTransparency = invAlpha
+                        esp.ItemTxt.TextStrokeTransparency = 0.2 + 0.8 * invAlpha
+                    end
+
+                    esp.HpBg.Visible = hpBarOn
+                    esp.HpBg.BackgroundTransparency = invAlpha
+                    esp.HpFill.BackgroundColor3 = activeHpCol
+                    esp.HpFill.BackgroundTransparency = invAlpha
+                    esp.HpFill.Size = UDim2.new(1, 0, hpRatio, 0)
+                    esp.HpFill.Position = UDim2.new(0, 0, 1 - hpRatio, 0)
+
+                    esp.HpTxt.Visible = hpTxtOn
+                    esp.HpTxt.TextColor3 = activeHpCol
+                    esp.HpTxt.Text = (isDead and "0" or tostring(esp.LastHpValue)) .. " HP"
+                    esp.HpTxt.TextTransparency = invAlpha
+                    esp.HpTxt.TextStrokeTransparency = 0.2 + 0.8 * invAlpha
+
+                    if esp.Tracer.Visible then
+                        esp.Tracer.BackgroundTransparency = invAlpha
+                    end
+
+                    for _, s in ipairs(esp.Skel) do
+                        if s.Visible then
+                            s.BackgroundTransparency = invAlpha
+                        end
+                    end
                     continue
                 end
+
+                -- Персонаж жив и активен — плавно проявляем ESP
+                esp.FadeAlpha = math.min(1, esp.FadeAlpha + fadeSpeed * 2)
+                local invAlpha = 1 - esp.FadeAlpha
 
                 local minX, minY = math.huge, math.huge
                 local maxX, maxY = -math.huge, -math.huge
@@ -2150,29 +2245,39 @@ function CreateController:Window(options)
                 local y = minY
                 local width = math.max(12, maxX - minX)
                 local height = math.max(20, maxY - minY)
+                esp.LastBounds = {x = x, y = y, width = width, height = height}
 
+                -- Бокс и заливка
                 esp.Box.Visible = boxOn or boxFillOn
                 esp.Box.Position = UDim2.new(0, x, 0, y)
                 esp.Box.Size = UDim2.new(0, width, 0, height)
-                esp.Box.BackgroundTransparency = boxFillOn and 0.5 or 1
+                esp.Box.BackgroundTransparency = boxFillOn and (0.5 + 0.5 * invAlpha) or 1
                 esp.Box.BackgroundColor3 = boxCol
 
                 esp.OutColor.Enabled = (boxOn and boxMethod == "Box")
                 esp.OutColor.Color = boxCol
+                esp.OutColor.Transparency = invAlpha
                 esp.OutBlack.Enabled = (boxOn and boxMethod == "Box" and boxOutlineOn)
+                esp.OutBlack.Transparency = invAlpha
 
+                -- Nickname ESP
                 esp.NickTxt.Visible = nickOn
                 if nickOn then
                     esp.NickTxt.TextColor3 = nickCol
+                    esp.NickTxt.TextTransparency = invAlpha
+                    esp.NickTxt.TextStrokeTransparency = 0.2 + 0.8 * invAlpha
                     esp.NickTxt.Text = (nameType == "DisplayName") and plr.DisplayName or plr.Name
                     esp.NickTxt.Position = UDim2.new(0, x + width / 2, 0, y - 3)
                     esp.NickTxt.Size = UDim2.new(0, 200, 0, 16)
                 end
 
+                -- Item ESP
                 local equippedTool = char:FindFirstChildOfClass("Tool")
                 if itemOn and equippedTool then
                     esp.ItemTxt.Visible = true
                     esp.ItemTxt.TextColor3 = itemCol
+                    esp.ItemTxt.TextTransparency = invAlpha
+                    esp.ItemTxt.TextStrokeTransparency = 0.2 + 0.8 * invAlpha
                     esp.ItemTxt.Text = "[" .. equippedTool.Name .. "]"
                     esp.ItemTxt.Position = UDim2.new(0, x + width / 2, 0, y + height + 3)
                     esp.ItemTxt.Size = UDim2.new(0, 200, 0, 15)
@@ -2180,6 +2285,7 @@ function CreateController:Window(options)
                     esp.ItemTxt.Visible = false
                 end
 
+                -- Уголки (Corners)
                 local cLen = math.clamp(width * 0.25, 6, 22)
                 local cPositions = {
                     {UDim2.new(0,0,0,0), UDim2.new(0,cLen,0,2)}, {UDim2.new(0,0,0,0), UDim2.new(0,2,0,cLen)},
@@ -2190,25 +2296,39 @@ function CreateController:Window(options)
                 for i, cData in ipairs(esp.Corners) do
                     cData.Line.Visible = (boxOn and boxMethod == "Corners")
                     cData.Line.BackgroundColor3 = boxCol
+                    cData.Line.BackgroundTransparency = invAlpha
                     cData.Line.Position = cPositions[i][1]
                     cData.Line.Size = cPositions[i][2]
                     cData.Stroke.Enabled = boxOutlineOn
+                    cData.Stroke.Transparency = invAlpha
                 end
 
-                local hpRatio = hum and math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1) or 1
+                -- Динамический цвет Health Bar и текста от значения HP
+                local hpRatio = math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1)
+                local curHpVal = math.floor(hum.Health)
+                esp.LastHpRatio = hpRatio
+                esp.LastHpValue = curHpVal
+
+                local activeHpCol = dynamicHpOn and GetDynamicHealthColor(hpRatio) or staticHpCol
+
                 esp.HpBg.Visible = hpBarOn
+                esp.HpBg.BackgroundTransparency = invAlpha
                 esp.HpBg.Position = UDim2.new(0, x - 6, 0, y)
                 esp.HpBg.Size = UDim2.new(0, 3, 0, height)
-                esp.HpFill.BackgroundColor3 = hpCol
+                esp.HpFill.BackgroundColor3 = activeHpCol
+                esp.HpFill.BackgroundTransparency = invAlpha
                 esp.HpFill.Size = UDim2.new(1, 0, hpRatio, 0)
                 esp.HpFill.Position = UDim2.new(0, 0, 1 - hpRatio, 0)
 
                 esp.HpTxt.Visible = hpTxtOn
-                esp.HpTxt.TextColor3 = hpCol
-                esp.HpTxt.Text = tostring(math.floor(hum and hum.Health or 100)) .. " HP"
+                esp.HpTxt.TextColor3 = activeHpCol
+                esp.HpTxt.TextTransparency = invAlpha
+                esp.HpTxt.TextStrokeTransparency = 0.2 + 0.8 * invAlpha
+                esp.HpTxt.Text = tostring(curHpVal) .. " HP"
                 esp.HpTxt.Position = UDim2.new(0, x - 44, 0, y + (1 - hpRatio) * height - 6)
                 esp.HpTxt.Size = UDim2.new(0, 36, 0, 14)
 
+                -- Трейсер
                 if tracerOn then
                     local vpSize = cam.ViewportSize
                     local startVec = Vector2.new(vpSize.X / 2, vpSize.Y)
@@ -2219,11 +2339,12 @@ function CreateController:Window(options)
                     elseif tracerOrigin == "Mouse" then
                         startVec = UserInputService:GetMouseLocation()
                     end
-                    Draw2DLine(esp.Tracer, startVec, endVec, tracerCol, 1.5)
+                    Draw2DLine(esp.Tracer, startVec, endVec, tracerCol, 1.5, invAlpha)
                 else
                     esp.Tracer.Visible = false
                 end
 
+                -- Анатомический скелет
                 if skelOn then
                     local bones = {}
                     if char:FindFirstChild("UpperTorso") then
@@ -2256,7 +2377,7 @@ function CreateController:Window(options)
                             local pA, vA = cam:WorldToViewportPoint(pair[1].Position)
                             local pB, vB = cam:WorldToViewportPoint(pair[2].Position)
                             if vA and vB and pA.Z > 0 and pB.Z > 0 then
-                                Draw2DLine(esp.Skel[i], Vector2.new(pA.X, pA.Y), Vector2.new(pB.X, pB.Y), skelCol, 1.5)
+                                Draw2DLine(esp.Skel[i], Vector2.new(pA.X, pA.Y), Vector2.new(pB.X, pB.Y), skelCol, 1.5, invAlpha)
                             else
                                 esp.Skel[i].Visible = false
                             end
@@ -2285,7 +2406,7 @@ function CreateController:Window(options)
         local page = confTab:Page({Name = "Settings"})
         local cfgSec = page:Section({Name = "JSON Config System", Side = "Left"})
         local themeSec = page:Section({Name = "UI Colors & Theme", Side = "Right"})
-        local bindSec = page:Section({Name = "Active Keybinds", Side = "Right"})
+        local bindSec = page:Section({Name = "All Keybinds", Side = "Right"})
 
         if makefolder and isfolder and not isfolder(Library.ConfigFolder) then
             makefolder(Library.ConfigFolder)
@@ -2378,7 +2499,7 @@ function CreateController:Window(options)
         })
 
         bindSec:Toggle({
-            Name = "Active Keybinds HUD",
+            Name = "Keybinds List HUD",
             Flag = "_ShowActiveBindsHUD",
             Default = true,
             Callback = function(state)
@@ -2395,12 +2516,10 @@ function CreateController:Window(options)
                     local keyObj = Library.Flags[data.Flag]
                     local mode = Library.Flags[data.ModeFlag] or "Toggle"
                     local state = Library.Flags[data.ToggleFlag] and "ON" or "OFF"
-                    if mode == "Always On" or (keyObj and keyObj ~= Enum.KeyCode.Unknown) then
-                        local kName = (mode == "Always On") and "Always" or keyObj.Name
-                        table.insert(lines, string.format("%s [%s | %s] : %s", bName, kName, mode, state))
-                    end
+                    local kName = (mode == "Always On") and "Always" or ((keyObj and keyObj ~= Enum.KeyCode.Unknown) and keyObj.Name or "None")
+                    table.insert(lines, string.format("%s [%s | %s] : %s", bName, kName, mode, state))
                 end
-                bindsLbl:SetText(#lines > 0 and table.concat(lines, "\n") or "No active keybinds bound.")
+                bindsLbl:SetText(#lines > 0 and table.concat(lines, "\n") or "No keybinds created yet.")
                 task.wait(0.5)
             end
         end)
