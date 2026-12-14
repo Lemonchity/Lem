@@ -1,12 +1,12 @@
 --[[
-    LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX) - FULL MERGED & FIXED VERSION
+    LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX) - FULL MERGED VERSION
     - Шрифт: Enum.Font.Arcade
     - Переливающийся UIStroke ("змейка") на окне, нотифи, ватермарке и мобильной кнопке
     - Анимированные уведомления снизу от центра (печатная машинка + сдвиг вниз + таймер-полоса)
     - 2D HSV Колорпикер с вводом HEX
     - Система ключей (add:keysystem) с таймером в часах и отображением профиля игрока
     - Поддержка бесконечных Pages (Page 1, Page 2, ...)
-    - Вкладка ESP (Esp:TabESP / Window:TabESP) с живым 3D-превью аватара (вращение мышкой/пальцем) и точным World ESP (IgnoreGuiInset + R6/R15 Skeleton)
+    - Вкладка ESP (Esp:TabESP / Window:TabESP) с 3D-превью, Box, Tracer, Health, Skeleton, Nickname ESP и Item ESP
     - Система JSON-конфигов (Addconftab) + кастомизация цветов UI и список кейбиндов
 ]]
 
@@ -1293,7 +1293,7 @@ function CreateController:Window(options)
     end
 
     -- ==========================================
-    -- ВКЛАДКА ESP + 3D PREVIEW (С ВРАЩЕНИЕМ) + ТОЧНЫЙ WORLD ESP
+    -- ВКЛАДКА ESP + 3D PREVIEW + NICKNAME & ITEM ESP
     -- ==========================================
     function WindowObj:TabESP(opts)
         local espTab = WindowObj:Tab({
@@ -1312,6 +1312,13 @@ function CreateController:Window(options)
         leftSec:Dropdown({Name = "Box Method", Flag = "ESP_BoxMethod", List = {"Box", "Corners"}, Default = "Box"})
         leftSec:Toggle({Name = "Box Outline", Flag = "ESP_BoxOutline", Default = true})
         leftSec:Toggle({Name = "Box Filled (Glow)", Flag = "ESP_BoxFilled", Default = true})
+
+        local tNick = leftSec:Toggle({Name = "Nickname ESP", Flag = "ESP_Nickname", Default = true})
+        tNick:Colorpicker({Flag = "ESP_NicknameColor", Default = Color3.fromRGB(245, 245, 255)})
+        leftSec:Dropdown({Name = "Name Type", Flag = "ESP_NameType", List = {"DisplayName", "Username"}, Default = "DisplayName"})
+
+        local tItem = leftSec:Toggle({Name = "Item ESP (Weapon)", Flag = "ESP_Item", Default = true})
+        tItem:Colorpicker({Flag = "ESP_ItemColor", Default = Color3.fromRGB(210, 120, 255)})
 
         local tTracer = leftSec:Toggle({Name = "Tracer ESP", Flag = "ESP_Tracers", Default = true})
         tTracer:Colorpicker({Flag = "ESP_TracerColor", Default = Color3.fromRGB(183, 131, 255)})
@@ -1383,7 +1390,6 @@ function CreateController:Window(options)
             end
         end)
 
-        -- Вращение модели мышкой или пальцем по горизонтали и вертикали
         local rotatingPreview = false
         local lastInputPos = Vector2.new()
 
@@ -1441,6 +1447,26 @@ function CreateController:Window(options)
         local BoxStroke = Instance.new("UIStroke", BoxFill)
         BoxStroke.Thickness = 1.5
         BoxStroke.Color = Color3.fromRGB(183, 131, 255)
+
+        local PreviewNick = Instance.new("TextLabel", Overlay)
+        PreviewNick.Size = UDim2.new(0, 200, 0, 18)
+        PreviewNick.AnchorPoint = Vector2.new(0.5, 1)
+        PreviewNick.Position = UDim2.new(0.5, 0, 0.5, -122)
+        PreviewNick.BackgroundTransparency = 1
+        PreviewNick.Font = Library.Font
+        PreviewNick.TextSize = 13
+        PreviewNick.TextStrokeTransparency = 0.2
+        PreviewNick.Text = LocalPlayer.DisplayName
+
+        local PreviewItem = Instance.new("TextLabel", Overlay)
+        PreviewItem.Size = UDim2.new(0, 200, 0, 16)
+        PreviewItem.AnchorPoint = Vector2.new(0.5, 0)
+        PreviewItem.Position = UDim2.new(0.5, 0, 0.5, 122)
+        PreviewItem.BackgroundTransparency = 1
+        PreviewItem.Font = Library.Font
+        PreviewItem.TextSize = 12
+        PreviewItem.TextStrokeTransparency = 0.2
+        PreviewItem.Text = "[Katana]"
 
         local CornersFolder = Instance.new("Folder", BoxFill)
         local cornerLines = {}
@@ -1508,7 +1534,7 @@ function CreateController:Window(options)
         end
 
         -- ==========================================
-        -- ТОЧНЫЙ WORLD ESP НА ВСЕХ ИГРОКОВ В ИГРЕ
+        -- ТОЧНЫЙ WORLD ESP (Box, Nickname, Item, Health, Skeleton, Tracer)
         -- ==========================================
         local WorldESPHolder = Instance.new("Folder", ScreenGui)
         WorldESPHolder.Name = "WorldESPElements"
@@ -1546,6 +1572,20 @@ function CreateController:Window(options)
 
             local outColor = Instance.new("UIStroke", box)
             outColor.Thickness = 1.5
+
+            local nickTxt = Instance.new("TextLabel", container)
+            nickTxt.BackgroundTransparency = 1
+            nickTxt.Font = Library.Font
+            nickTxt.TextSize = 13
+            nickTxt.TextStrokeTransparency = 0.2
+            nickTxt.AnchorPoint = Vector2.new(0.5, 1)
+
+            local itemTxt = Instance.new("TextLabel", container)
+            itemTxt.BackgroundTransparency = 1
+            itemTxt.Font = Library.Font
+            itemTxt.TextSize = 12
+            itemTxt.TextStrokeTransparency = 0.2
+            itemTxt.AnchorPoint = Vector2.new(0.5, 0)
 
             local corners = {}
             for i = 1, 8 do
@@ -1587,6 +1627,8 @@ function CreateController:Window(options)
                 Box = box,
                 OutBlack = outBlack,
                 OutColor = outColor,
+                NickTxt = nickTxt,
+                ItemTxt = itemTxt,
                 Corners = corners,
                 HpBg = hpBarBg,
                 HpFill = hpBarFill,
@@ -1598,6 +1640,8 @@ function CreateController:Window(options)
 
         local function HidePlayerESP(esp)
             esp.Box.Visible = false
+            esp.NickTxt.Visible = false
+            esp.ItemTxt.Visible = false
             esp.HpBg.Visible = false
             esp.HpTxt.Visible = false
             esp.Tracer.Visible = false
@@ -1620,6 +1664,11 @@ function CreateController:Window(options)
             local boxOutlineOn = Library.Flags["ESP_BoxOutline"]
             local boxCol = Library.Flags["ESP_BoxColor"] or Color3.fromRGB(183, 131, 255)
             local boxFillOn = Library.Flags["ESP_BoxFilled"]
+            local nickOn = Library.Flags["ESP_Nickname"]
+            local nickCol = Library.Flags["ESP_NicknameColor"] or Color3.fromRGB(245, 245, 255)
+            local nameType = Library.Flags["ESP_NameType"] or "DisplayName"
+            local itemOn = Library.Flags["ESP_Item"]
+            local itemCol = Library.Flags["ESP_ItemColor"] or Color3.fromRGB(210, 120, 255)
             local tracerOn = Library.Flags["ESP_Tracers"]
             local tracerCol = Library.Flags["ESP_TracerColor"] or Color3.fromRGB(183, 131, 255)
             local tracerOrigin = Library.Flags["ESP_TracerOrigin"]
@@ -1640,6 +1689,15 @@ function CreateController:Window(options)
                 BoxStroke.Enabled = (boxOn and boxMethod == "Box")
                 BoxStroke.Color = boxCol
                 OuterBlackStroke.Enabled = (boxOn and boxMethod == "Box" and boxOutlineOn)
+
+                PreviewNick.Visible = nickOn
+                PreviewNick.TextColor3 = nickCol
+                PreviewNick.Text = (nameType == "DisplayName") and LocalPlayer.DisplayName or LocalPlayer.Name
+
+                PreviewItem.Visible = itemOn
+                PreviewItem.TextColor3 = itemCol
+                local equippedPreviewTool = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Tool")
+                PreviewItem.Text = equippedPreviewTool and ("[" .. equippedPreviewTool.Name .. "]") or "[Katana]"
 
                 for _, cl in ipairs(cornerLines) do
                     cl.Line.Visible = (boxOn and boxMethod == "Corners")
@@ -1674,7 +1732,7 @@ function CreateController:Window(options)
                 end
             end
 
-            -- 2. Точное обновление World ESP на игроков
+            -- 2. Обновление World ESP на игроков
             if not cam then return end
             for plr, esp in pairs(PlayerESPObjects) do
                 local char = plr.Character
@@ -1690,7 +1748,6 @@ function CreateController:Window(options)
                     continue
                 end
 
-                -- Вычисляем точные 2D-границы по всем BasePart персонажа
                 local minX, minY = math.huge, math.huge
                 local maxX, maxY = -math.huge, -math.huge
                 local anyVisible = false
@@ -1743,6 +1800,27 @@ function CreateController:Window(options)
                 esp.OutColor.Color = boxCol
                 esp.OutBlack.Enabled = (boxOn and boxMethod == "Box" and boxOutlineOn)
 
+                -- Nickname ESP (над боксом)
+                esp.NickTxt.Visible = nickOn
+                if nickOn then
+                    esp.NickTxt.TextColor3 = nickCol
+                    esp.NickTxt.Text = (nameType == "DisplayName") and plr.DisplayName or plr.Name
+                    esp.NickTxt.Position = UDim2.new(0, x + width / 2, 0, y - 3)
+                    esp.NickTxt.Size = UDim2.new(0, 200, 0, 16)
+                end
+
+                -- Item ESP (экипированный предмет в руках под боксом)
+                local equippedTool = char:FindFirstChildOfClass("Tool")
+                if itemOn and equippedTool then
+                    esp.ItemTxt.Visible = true
+                    esp.ItemTxt.TextColor3 = itemCol
+                    esp.ItemTxt.Text = "[" .. equippedTool.Name .. "]"
+                    esp.ItemTxt.Position = UDim2.new(0, x + width / 2, 0, y + height + 3)
+                    esp.ItemTxt.Size = UDim2.new(0, 200, 0, 15)
+                else
+                    esp.ItemTxt.Visible = false
+                end
+
                 -- Уголки (Corners)
                 local cLen = math.clamp(width * 0.25, 6, 22)
                 local cPositions = {
@@ -1794,7 +1872,6 @@ function CreateController:Window(options)
                 if skelOn then
                     local bones = {}
                     if char:FindFirstChild("UpperTorso") then
-                        -- R15
                         bones = {
                             {head, char:FindFirstChild("UpperTorso")},
                             {char:FindFirstChild("UpperTorso"), char:FindFirstChild("LowerTorso")},
@@ -1808,7 +1885,6 @@ function CreateController:Window(options)
                             {char:FindFirstChild("RightUpperLeg"), char:FindFirstChild("RightLowerLeg")}
                         }
                     else
-                        -- R6
                         local torso = char:FindFirstChild("Torso")
                         bones = {
                             {head, torso},
