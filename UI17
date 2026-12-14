@@ -4,6 +4,7 @@
     - Переливающийся UIStroke ("змейка") на окне, нотифи, ватермарке и мобильной кнопке
     - Анимированные уведомления снизу от центра (печатная машинка + сдвиг вниз + таймер-полоса)
     - 2D HSV Колорпикер с вводом HEX
+    - Обычный и Multi Dropdown (Multi = true, Limit = N) + синтаксис Add:Dropdown
     - Система ключей (add:keysystem) с таймером в часах и отображением профиля игрока
     - Поддержка бесконечных Pages (Page 1, Page 2, ...)
     - Вкладка ESP (Esp:TabESP / Window:TabESP) с 3D-превью, Box, Tracer, Health, Skeleton, Nickname ESP и Item ESP
@@ -38,7 +39,8 @@ local Library = {
     ConfigFolder = "LemonUI_Configs",
     Opened = true,
     KeyExpiryTimestamp = 0,
-    ActiveWindow = nil
+    ActiveWindow = nil,
+    LastSection = nil
 }
 
 local function Tween(obj, info, props)
@@ -273,6 +275,25 @@ end
 local AddController = {}
 local CreateController = {}
 local EspController = {}
+
+function AddController:AddDropdown(opts)
+    if Library.LastSection then
+        return Library.LastSection:AddDropdown(opts)
+    end
+end
+AddController.Dropdown = AddController.AddDropdown
+
+function AddController:Slider(opts)
+    if Library.LastSection then
+        return Library.LastSection:Slider(opts)
+    end
+end
+
+function AddController:Toggle(opts)
+    if Library.LastSection then
+        return Library.LastSection:Toggle(opts)
+    end
+end
 
 function AddController:keysystem(options, onSuccessCallback)
     local validKey = options.Key or "Key1234"
@@ -906,14 +927,33 @@ function CreateController:Window(options)
             end)
         end
 
-        function Elements:Dropdown(opts)
+        -- ==========================================
+        -- DROPDOWN & MULTI-DROPDOWN (Multi = true, Limit = N)
+        -- ==========================================
+        function Elements:AddDropdown(opts)
             local name = opts.Name or "Dropdown"
             local flag = opts.Flag or name
-            local list = opts.List or {"Option 1", "Option 2"}
-            local default = opts.Default or list[1]
+            local list = opts.List or opts.Options or {"Option 1", "Option 2"}
+            local isMulti = opts.Multi or false
+            local limit = opts.Limit or math.huge
             local callback = opts.Callback or function() end
 
-            Library.Flags[flag] = default
+            local selectedList = {}
+            if isMulti then
+                if type(opts.Default) == "table" then
+                    for _, v in ipairs(opts.Default) do
+                        if #selectedList < limit then
+                            table.insert(selectedList, v)
+                        end
+                    end
+                elseif opts.Default ~= nil and table.find(list, opts.Default) then
+                    table.insert(selectedList, opts.Default)
+                end
+                Library.Flags[flag] = selectedList
+            else
+                local def = opts.Default or list[1]
+                Library.Flags[flag] = def
+            end
 
             local Holder = Instance.new("Frame", containerFrame)
             Holder.Size = UDim2.new(1, 0, 0, 34)
@@ -936,8 +976,8 @@ function CreateController:Window(options)
             DropBtn.Font = Library.Font
             DropBtn.TextSize = 13
             DropBtn.TextColor3 = Library.Theme.Text
-            DropBtn.Text = "  " .. tostring(default) .. "  v"
             DropBtn.TextXAlignment = Enum.TextXAlignment.Left
+            DropBtn.TextTruncate = Enum.TextTruncate.AtEnd
             Instance.new("UICorner", DropBtn).CornerRadius = UDim.new(0, 6)
             local dStroke = Instance.new("UIStroke", DropBtn)
             dStroke.Color = Library.Theme.Stroke
@@ -949,13 +989,76 @@ function CreateController:Window(options)
             Instance.new("UICorner", ListFrame).CornerRadius = UDim.new(0, 6)
             Instance.new("UIListLayout", ListFrame)
 
+            local optionButtons = {}
             local expanded = false
-            local function SelectItem(item)
-                Library.Flags[flag] = item
-                DropBtn.Text = "  " .. tostring(item) .. "  v"
-                callback(item)
+
+            local function UpdateDisplay()
+                if isMulti then
+                    if #selectedList == 0 then
+                        DropBtn.Text = "  None  v"
+                    else
+                        local str = table.concat(selectedList, ", ")
+                        if limit ~= math.huge then
+                            DropBtn.Text = string.format("  [%d/%d] %s  v", #selectedList, limit, str)
+                        else
+                            DropBtn.Text = "  " .. str .. "  v"
+                        end
+                    end
+                    for item, btn in pairs(optionButtons) do
+                        local isSel = table.find(selectedList, item) ~= nil
+                        btn.TextColor3 = isSel and Library.Theme.AccentSecondary or Library.Theme.SubText
+                        btn.Text = (isSel and "[+] " or "    ") .. tostring(item)
+                    end
+                else
+                    local cur = Library.Flags[flag]
+                    DropBtn.Text = "  " .. tostring(cur) .. "  v"
+                    for item, btn in pairs(optionButtons) do
+                        btn.TextColor3 = (cur == item) and Library.Theme.AccentSecondary or Library.Theme.SubText
+                    end
+                end
             end
-            Library.FlagCallbacks[flag] = SelectItem
+
+            local function SelectValue(val)
+                if isMulti then
+                    if type(val) == "table" then
+                        selectedList = {}
+                        for _, v in ipairs(val) do
+                            if #selectedList < limit then
+                                table.insert(selectedList, v)
+                            end
+                        end
+                    else
+                        local idx = table.find(selectedList, val)
+                        if idx then
+                            table.remove(selectedList, idx)
+                        else
+                            if #selectedList >= limit then
+                                if limit == 1 then
+                                    selectedList = {val}
+                                else
+                                    Library:Notify({
+                                        Title = name,
+                                        Text = "Limit reached (" .. tostring(limit) .. " max)!",
+                                        Duration = 2.5
+                                    })
+                                    return
+                                end
+                            else
+                                table.insert(selectedList, val)
+                            end
+                        end
+                    end
+                    Library.Flags[flag] = selectedList
+                    UpdateDisplay()
+                    callback(selectedList)
+                else
+                    Library.Flags[flag] = val
+                    UpdateDisplay()
+                    callback(val)
+                end
+            end
+
+            Library.FlagCallbacks[flag] = SelectValue
 
             for _, item in ipairs(list) do
                 local OptBtn = Instance.new("TextButton", ListFrame)
@@ -965,18 +1068,31 @@ function CreateController:Window(options)
                 OptBtn.TextSize = 13
                 OptBtn.TextColor3 = Library.Theme.SubText
                 OptBtn.Text = tostring(item)
+                optionButtons[item] = OptBtn
+
                 OptBtn.MouseButton1Click:Connect(function()
-                    SelectItem(item)
-                    expanded = false
-                    Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, 34)})
+                    SelectValue(item)
+                    if not isMulti then
+                        expanded = false
+                        Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, 34)})
+                    end
                 end)
             end
+
+            UpdateDisplay()
 
             DropBtn.MouseButton1Click:Connect(function()
                 expanded = not expanded
                 Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, expanded and (38 + #list * 26) or 34)})
             end)
+
+            local DropObj = {}
+            function DropObj:Set(val) SelectValue(val) end
+            function DropObj:Get() return Library.Flags[flag] end
+            return DropObj
         end
+
+        Elements.Dropdown = Elements.AddDropdown
 
         function Elements:Textbox(opts)
             local name = opts.Name or "Textbox"
@@ -1235,7 +1351,9 @@ function CreateController:Window(options)
                     targetCol.CanvasSize = UDim2.new(0, 0, 0, targetCol.UIListLayout.AbsoluteContentSize.Y + 12)
                 end)
 
-                return AttachElementConstructors(Content)
+                local secElements = AttachElementConstructors(Content)
+                Library.LastSection = secElements
+                return secElements
             end
 
             return PageObj
@@ -1286,7 +1404,9 @@ function CreateController:Window(options)
                 targetCol.CanvasSize = UDim2.new(0, 0, 0, targetCol.UIListLayout.AbsoluteContentSize.Y + 12)
             end)
 
-            return AttachElementConstructors(Content)
+            local secElements = AttachElementConstructors(Content)
+            Library.LastSection = secElements
+            return secElements
         end
 
         return TabObj
@@ -1305,24 +1425,23 @@ function CreateController:Window(options)
         local leftSec = mainPage:Section({Name = "ESP Settings", Side = "Left"})
         local rightSec = mainPage:Section({Name = "3D Avatar Preview", Side = "Right"})
 
-        -- Настройки ESP слева
         local tBox = leftSec:Toggle({Name = "Box ESP", Flag = "ESP_Box", Default = true})
         tBox:Colorpicker({Flag = "ESP_BoxColor", Default = Color3.fromRGB(183, 131, 255)})
 
-        leftSec:Dropdown({Name = "Box Method", Flag = "ESP_BoxMethod", List = {"Box", "Corners"}, Default = "Box"})
+        leftSec:AddDropdown({Name = "Box Method", Flag = "ESP_BoxMethod", List = {"Box", "Corners"}, Default = "Box"})
         leftSec:Toggle({Name = "Box Outline", Flag = "ESP_BoxOutline", Default = true})
         leftSec:Toggle({Name = "Box Filled (Glow)", Flag = "ESP_BoxFilled", Default = true})
 
         local tNick = leftSec:Toggle({Name = "Nickname ESP", Flag = "ESP_Nickname", Default = true})
         tNick:Colorpicker({Flag = "ESP_NicknameColor", Default = Color3.fromRGB(245, 245, 255)})
-        leftSec:Dropdown({Name = "Name Type", Flag = "ESP_NameType", List = {"DisplayName", "Username"}, Default = "DisplayName"})
+        leftSec:AddDropdown({Name = "Name Type", Flag = "ESP_NameType", List = {"DisplayName", "Username"}, Default = "DisplayName"})
 
         local tItem = leftSec:Toggle({Name = "Item ESP (Weapon)", Flag = "ESP_Item", Default = true})
         tItem:Colorpicker({Flag = "ESP_ItemColor", Default = Color3.fromRGB(210, 120, 255)})
 
         local tTracer = leftSec:Toggle({Name = "Tracer ESP", Flag = "ESP_Tracers", Default = true})
         tTracer:Colorpicker({Flag = "ESP_TracerColor", Default = Color3.fromRGB(183, 131, 255)})
-        leftSec:Dropdown({Name = "Tracer Origin", Flag = "ESP_TracerOrigin", List = {"Mouse", "Top", "Bottom"}, Default = "Bottom"})
+        leftSec:AddDropdown({Name = "Tracer Origin", Flag = "ESP_TracerOrigin", List = {"Mouse", "Top", "Bottom"}, Default = "Bottom"})
 
         local tHealth = leftSec:Toggle({Name = "Health Bar", Flag = "ESP_HealthBar", Default = true})
         tHealth:Colorpicker({Flag = "ESP_HealthColor", Default = Color3.fromRGB(0, 255, 106)})
@@ -1334,7 +1453,6 @@ function CreateController:Window(options)
         leftSec:Toggle({Name = "Team Check", Flag = "ESP_TeamCheck", Default = true})
         leftSec:Toggle({Name = "Dead Check", Flag = "ESP_DeadCheck", Default = true})
 
-        -- Справа: 3D моделька вашего аватара с вращением
         local PreviewHolder = Instance.new("Frame", rightSec.Container)
         PreviewHolder.Size = UDim2.new(1, 0, 0, 340)
         PreviewHolder.BackgroundColor3 = Library.Theme.Background
@@ -1418,7 +1536,6 @@ function CreateController:Window(options)
             end
         end)
 
-        -- Слой ESP поверх 3D превью
         local Overlay = Instance.new("Frame", PreviewHolder)
         Overlay.Size = UDim2.new(1, 0, 1, 0)
         Overlay.BackgroundTransparency = 1
@@ -1533,9 +1650,6 @@ function CreateController:Window(options)
             table.insert(skelLines, sl)
         end
 
-        -- ==========================================
-        -- ТОЧНЫЙ WORLD ESP (Box, Nickname, Item, Health, Skeleton, Tracer)
-        -- ==========================================
         local WorldESPHolder = Instance.new("Folder", ScreenGui)
         WorldESPHolder.Name = "WorldESPElements"
         local PlayerESPObjects = {}
@@ -1680,7 +1794,6 @@ function CreateController:Window(options)
             local teamCheck = Library.Flags["ESP_TeamCheck"]
             local deadCheck = Library.Flags["ESP_DeadCheck"]
 
-            -- 1. Обновление 3D Preview
             if Overlay and Overlay.Parent then
                 BoxFill.Visible = boxOn or boxFillOn
                 BoxFill.BackgroundTransparency = boxFillOn and 0.45 or 1
@@ -1732,7 +1845,6 @@ function CreateController:Window(options)
                 end
             end
 
-            -- 2. Обновление World ESP на игроков
             if not cam then return end
             for plr, esp in pairs(PlayerESPObjects) do
                 local char = plr.Character
@@ -1789,7 +1901,6 @@ function CreateController:Window(options)
                 local width = math.max(12, maxX - minX)
                 local height = math.max(20, maxY - minY)
 
-                -- Бокс и заливка
                 esp.Box.Visible = boxOn or boxFillOn
                 esp.Box.Position = UDim2.new(0, x, 0, y)
                 esp.Box.Size = UDim2.new(0, width, 0, height)
@@ -1800,7 +1911,6 @@ function CreateController:Window(options)
                 esp.OutColor.Color = boxCol
                 esp.OutBlack.Enabled = (boxOn and boxMethod == "Box" and boxOutlineOn)
 
-                -- Nickname ESP (над боксом)
                 esp.NickTxt.Visible = nickOn
                 if nickOn then
                     esp.NickTxt.TextColor3 = nickCol
@@ -1809,7 +1919,6 @@ function CreateController:Window(options)
                     esp.NickTxt.Size = UDim2.new(0, 200, 0, 16)
                 end
 
-                -- Item ESP (экипированный предмет в руках под боксом)
                 local equippedTool = char:FindFirstChildOfClass("Tool")
                 if itemOn and equippedTool then
                     esp.ItemTxt.Visible = true
@@ -1821,7 +1930,6 @@ function CreateController:Window(options)
                     esp.ItemTxt.Visible = false
                 end
 
-                -- Уголки (Corners)
                 local cLen = math.clamp(width * 0.25, 6, 22)
                 local cPositions = {
                     {UDim2.new(0,0,0,0), UDim2.new(0,cLen,0,2)}, {UDim2.new(0,0,0,0), UDim2.new(0,2,0,cLen)},
@@ -1837,7 +1945,6 @@ function CreateController:Window(options)
                     cData.Stroke.Enabled = boxOutlineOn
                 end
 
-                -- Полоска HP и текст
                 local hpRatio = hum and math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1) or 1
                 esp.HpBg.Visible = hpBarOn
                 esp.HpBg.Position = UDim2.new(0, x - 6, 0, y)
@@ -1852,7 +1959,6 @@ function CreateController:Window(options)
                 esp.HpTxt.Position = UDim2.new(0, x - 44, 0, y + (1 - hpRatio) * height - 6)
                 esp.HpTxt.Size = UDim2.new(0, 36, 0, 14)
 
-                -- Трейсер к центру бокса
                 if tracerOn then
                     local vpSize = cam.ViewportSize
                     local startVec = Vector2.new(vpSize.X / 2, vpSize.Y)
@@ -1868,7 +1974,6 @@ function CreateController:Window(options)
                     esp.Tracer.Visible = false
                 end
 
-                -- Анатомический скелет (R15 + R6)
                 if skelOn then
                     local bones = {}
                     if char:FindFirstChild("UpperTorso") then
