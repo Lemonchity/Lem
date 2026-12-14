@@ -1,0 +1,1697 @@
+--[[
+    LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX)
+    - Шрифт: Enum.Font.Arcade
+    - Анимированный переливающийся UIStroke ("змейка")
+    - Анимированные уведомления с печатной машинкой, сдвигом вниз и таймер-линией
+    - 2D HSV Колорпикер + HEX ввод
+    - Система ключей с таймером (в часах), копированием ссылки и отображением профиля игрока
+    - Поддержка Pages (бесконечные подстраницы внутри вкладок)
+    - Специальная вкладка TabESP с живым 3D-превью аватара (Box/Corners, Filled Glow, HealthBar, Tracers, Skeleton)
+    - Система JSON-конфигов (readfile / writefile) + кастомизация темы и меню кейбиндов
+]]
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+local Library = {
+    Flags = {},
+    FlagCallbacks = {},
+    Keybinds = {},
+    Theme = {
+        Background = Color3.fromRGB(16, 13, 24),
+        Sidebar = Color3.fromRGB(19, 15, 30),
+        Card = Color3.fromRGB(23, 19, 36),
+        Accent = Color3.fromRGB(145, 75, 255),
+        AccentSecondary = Color3.fromRGB(210, 120, 255),
+        Text = Color3.fromRGB(245, 245, 255),
+        SubText = Color3.fromRGB(155, 145, 180),
+        Stroke = Color3.fromRGB(48, 38, 72)
+    },
+    ThemeObjects = {},
+    Font = Enum.Font.Arcade,
+    ConfigFolder = "LemonUI_Configs",
+    Opened = true,
+    KeyExpiryTimestamp = 0
+}
+
+-- Утилита для анимаций
+local function Tween(obj, info, props)
+    local t = TweenService:Create(obj, TweenInfo.new(info[1], info[2] or Enum.EasingStyle.Quint, info[3] or Enum.EasingDirection.Out), props)
+    t:Play()
+    return t
+end
+
+-- Утилита для создания переливающейся "змейки" (UIStroke + UIGradient)
+local function ApplySnakeStroke(parent, thickness)
+    local stroke = Instance.new("UIStroke")
+    stroke.Thickness = thickness or 2
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    stroke.Color = Color3.fromRGB(255, 255, 255)
+    stroke.Parent = parent
+
+    local grad = Instance.new("UIGradient")
+    grad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0.0, Library.Theme.Background),
+        ColorSequenceKeypoint.new(0.35, Library.Theme.Accent),
+        ColorSequenceKeypoint.new(0.5, Library.Theme.AccentSecondary),
+        ColorSequenceKeypoint.new(0.65, Library.Theme.Accent),
+        ColorSequenceKeypoint.new(1.0, Library.Theme.Background)
+    })
+    grad.Parent = stroke
+
+    task.spawn(function()
+        local rot = 0
+        while stroke and stroke.Parent do
+            rot = (rot + 2.5) % 360
+            grad.Rotation = rot
+            grad.Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0.0, Library.Theme.Card),
+                ColorSequenceKeypoint.new(0.35, Library.Theme.Accent),
+                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+                ColorSequenceKeypoint.new(0.65, Library.Theme.Accent),
+                ColorSequenceKeypoint.new(1.0, Library.Theme.Card)
+            })
+            RunService.RenderStepped:Wait()
+        end
+    end)
+
+    return stroke, grad
+end
+
+-- Конвертация Color3 <-> HEX
+local function ColorToHex(color)
+    return string.format("#%02X%02X%02X", math.floor(color.R * 255), math.floor(color.G * 255), math.floor(color.B * 255))
+end
+
+local function HexToColor(hex)
+    hex = hex:gsub("#", "")
+    if #hex == 6 then
+        local r = tonumber(hex:sub(1, 2), 16)
+        local g = tonumber(hex:sub(3, 4), 16)
+        local b = tonumber(hex:sub(5, 6), 16)
+        if r and g and b then
+            return Color3.fromRGB(r, g, b)
+        end
+    end
+    return nil
+end
+
+-- Перетаскивание окон
+local function MakeDraggable(topBar, target)
+    local dragging, dragInput, dragStart, startPos
+    topBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = target.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+    topBar.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            Tween(target, {0.08}, {
+                Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            })
+        end
+    end)
+end
+
+-- Основной ScreenGui
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "LemonModernUI"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function() ScreenGui.Parent = CoreGui end)
+if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+-- ==========================================
+-- СИСТЕМА УВЕДОМЛЕНИЙ (Снизу от центра, печать текста, сдвиг вниз, линия таймера)
+-- ==========================================
+local ActiveNotifications = {}
+
+function Library:Notify(options)
+    local title = options.Title or "Notification"
+    local text = options.Text or ""
+    local duration = options.Duration or 4
+
+    local NotifFrame = Instance.new("Frame")
+    NotifFrame.Size = UDim2.new(0, 290, 0, 64)
+    -- Появление в середине экрана чуть ниже центра (0.58 по Y)
+    NotifFrame.AnchorPoint = Vector2.new(0.5, 0)
+    NotifFrame.Position = UDim2.new(0.5, 0, 0.58, 0)
+    NotifFrame.BackgroundColor3 = Library.Theme.Card
+    NotifFrame.BackgroundTransparency = 1
+    NotifFrame.BorderSizePixel = 0
+    NotifFrame.ClipsDescendants = true
+    NotifFrame.Parent = ScreenGui
+
+    local Corner = Instance.new("UICorner", NotifFrame)
+    Corner.CornerRadius = UDim.new(0, 8)
+    ApplySnakeStroke(NotifFrame, 1.5)
+
+    -- Сдвигаем старые уведомления ВНИЗ при появлении нового
+    for i, oldNotif in ipairs(ActiveNotifications) do
+        if oldNotif and oldNotif.Parent then
+            Tween(oldNotif, {0.35, Enum.EasingStyle.Back}, {
+                Position = UDim2.new(0.5, 0, 0.58, i * 74)
+            })
+        end
+    end
+    table.insert(ActiveNotifications, 1, NotifFrame)
+
+    local TitleLbl = Instance.new("TextLabel", NotifFrame)
+    TitleLbl.Size = UDim2.new(1, -20, 0, 20)
+    TitleLbl.Position = UDim2.new(0, 10, 0, 6)
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Font = Library.Font
+    TitleLbl.TextSize = 15
+    TitleLbl.TextColor3 = Library.Theme.AccentSecondary
+    TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    TitleLbl.Text = title
+
+    local BodyLbl = Instance.new("TextLabel", NotifFrame)
+    BodyLbl.Size = UDim2.new(1, -20, 0, 24)
+    BodyLbl.Position = UDim2.new(0, 10, 0, 26)
+    BodyLbl.BackgroundTransparency = 1
+    BodyLbl.Font = Library.Font
+    BodyLbl.TextSize = 13
+    BodyLbl.TextColor3 = Library.Theme.Text
+    BodyLbl.TextXAlignment = Enum.TextXAlignment.Left
+    BodyLbl.TextWrapped = true
+    BodyLbl.Text = ""
+
+    -- Линия прогресса снизу текста (показывает, когда закончится нотифи)
+    local TimerBarBg = Instance.new("Frame", NotifFrame)
+    TimerBarBg.Size = UDim2.new(1, -20, 0, 3)
+    TimerBarBg.Position = UDim2.new(0, 10, 1, -8)
+    TimerBarBg.BackgroundColor3 = Color3.fromRGB(35, 30, 50)
+    TimerBarBg.BorderSizePixel = 0
+    Instance.new("UICorner", TimerBarBg).CornerRadius = UDim.new(1, 0)
+
+    local TimerBar = Instance.new("Frame", TimerBarBg)
+    TimerBar.Size = UDim2.new(1, 0, 1, 0)
+    TimerBar.BackgroundColor3 = Library.Theme.Accent
+    TimerBar.BorderSizePixel = 0
+    Instance.new("UICorner", TimerBar).CornerRadius = UDim.new(1, 0)
+
+    -- Анимация появления
+    Tween(NotifFrame, {0.3}, {BackgroundTransparency = 0.08})
+
+    -- Эффект печатанья (Typewriter)
+    task.spawn(function()
+        for i = 1, #text do
+            if not BodyLbl or not BodyLbl.Parent then break end
+            BodyLbl.Text = string.sub(text, 1, i)
+            task.wait(0.025)
+        end
+    end)
+
+    -- Анимация уменьшения линии до 0
+    local barTween = Tween(TimerBar, {duration, Enum.EasingStyle.Linear}, {
+        Size = UDim2.new(0, 0, 1, 0)
+    })
+
+    barTween.Completed:Connect(function()
+        local idx = table.find(ActiveNotifications, NotifFrame)
+        if idx then table.remove(ActiveNotifications, idx) end
+        Tween(NotifFrame, {0.3}, {BackgroundTransparency = 1, Size = UDim2.new(0, 290, 0, 0)})
+        task.wait(0.32)
+        if NotifFrame then NotifFrame:Destroy() end
+    end)
+end
+
+-- ==========================================
+-- WATERMARK (С rbxassetid и переливающейся змейкой)
+-- ==========================================
+function Library:CreateWatermark(options)
+    local imageId = options.Image or "rbxassetid://6031075938"
+    local text = options.Text or "LEMON UI | FPS: 60"
+
+    local WmFrame = Instance.new("Frame", ScreenGui)
+    WmFrame.Size = UDim2.new(0, 260, 0, 34)
+    WmFrame.Position = UDim2.new(0, 20, 0, 20)
+    WmFrame.BackgroundColor3 = Library.Theme.Background
+    WmFrame.BackgroundTransparency = 0.1
+    Instance.new("UICorner", WmFrame).CornerRadius = UDim.new(0, 8)
+    ApplySnakeStroke(WmFrame, 1.8)
+    MakeDraggable(WmFrame, WmFrame)
+
+    local Icon = Instance.new("ImageLabel", WmFrame)
+    Icon.Size = UDim2.new(0, 22, 0, 22)
+    Icon.Position = UDim2.new(0, 8, 0.5, -11)
+    Icon.BackgroundTransparency = 1
+    Icon.Image = imageId
+    Icon.ImageColor3 = Library.Theme.AccentSecondary
+
+    local Label = Instance.new("TextLabel", WmFrame)
+    Label.Size = UDim2.new(1, -40, 1, 0)
+    Label.Position = UDim2.new(0, 36, 0, 0)
+    Label.BackgroundTransparency = 1
+    Label.Font = Library.Font
+    Label.TextSize = 14
+    Label.TextColor3 = Library.Theme.Text
+    Label.TextXAlignment = Enum.TextXAlignment.Left
+    Label.Text = text
+
+    -- Автоподстройка ширины под текст
+    local function UpdateSize()
+        WmFrame.Size = UDim2.new(0, Label.TextBounds.X + 48, 0, 34)
+    end
+    UpdateSize()
+
+    local WmObj = {Frame = WmFrame}
+    function WmObj:SetText(newText)
+        Label.Text = newText
+        UpdateSize()
+    end
+    function WmObj:SetVisible(state)
+        WmFrame.Visible = state
+    end
+    return WmObj
+end
+
+-- ==========================================
+-- СИСТЕМА КЛЮЧЕЙ (add:keysystem)
+-- ==========================================
+local AddController = {}
+local CreateController = {}
+
+function AddController:keysystem(options, onSuccessCallback)
+    local validKey = options.Key or "Key1234"
+    local getKeyUrl = options.Getkey or "discord.gg/lol"
+    local title = options.Title or "KEY SYSTEM"
+    local subtitle = options.Subtitle or "Enter your key to continue"
+    local durationHours = options.Hours or 24
+
+    local KeyOverlay = Instance.new("Frame", ScreenGui)
+    KeyOverlay.Size = UDim2.new(0, 360, 0, 230)
+    KeyOverlay.AnchorPoint = Vector2.new(0.5, 0.5)
+    KeyOverlay.Position = UDim2.new(0.5, 0, 0.5, 0)
+    KeyOverlay.BackgroundColor3 = Library.Theme.Background
+    Instance.new("UICorner", KeyOverlay).CornerRadius = UDim.new(0, 12)
+    ApplySnakeStroke(KeyOverlay, 2)
+    MakeDraggable(KeyOverlay, KeyOverlay)
+
+    -- Центральная подсветка (эффект света)
+    local Glow = Instance.new("ImageLabel", KeyOverlay)
+    Glow.Size = UDim2.new(1.2, 0, 1.2, 0)
+    Glow.Position = UDim2.new(-0.1, 0, -0.1, 0)
+    Glow.BackgroundTransparency = 1
+    Glow.Image = "rbxassetid://5028857084"
+    Glow.ImageColor3 = Library.Theme.Accent
+    Glow.ImageTransparency = 0.82
+    Glow.ZIndex = 0
+
+    local TitleLbl = Instance.new("TextLabel", KeyOverlay)
+    TitleLbl.Size = UDim2.new(1, -20, 0, 28)
+    TitleLbl.Position = UDim2.new(0, 10, 0, 14)
+    TitleLbl.BackgroundTransparency = 1
+    TitleLbl.Font = Library.Font
+    TitleLbl.TextSize = 20
+    TitleLbl.TextColor3 = Library.Theme.AccentSecondary
+    TitleLbl.Text = title
+
+    local SubLbl = Instance.new("TextLabel", KeyOverlay)
+    SubLbl.Size = UDim2.new(1, -20, 0, 20)
+    SubLbl.Position = UDim2.new(0, 10, 0, 42)
+    SubLbl.BackgroundTransparency = 1
+    SubLbl.Font = Library.Font
+    SubLbl.TextSize = 13
+    SubLbl.TextColor3 = Library.Theme.SubText
+    SubLbl.Text = subtitle .. " (" .. tostring(durationHours) .. "h)"
+
+    local KeyBox = Instance.new("TextBox", KeyOverlay)
+    KeyBox.Size = UDim2.new(1, -40, 0, 38)
+    KeyBox.Position = UDim2.new(0, 20, 0, 78)
+    KeyBox.BackgroundColor3 = Library.Theme.Card
+    KeyBox.Font = Library.Font
+    KeyBox.TextSize = 15
+    KeyBox.TextColor3 = Library.Theme.Text
+    KeyBox.PlaceholderText = "Paste Key Here..."
+    KeyBox.PlaceholderColor3 = Library.Theme.SubText
+    KeyBox.Text = ""
+    Instance.new("UICorner", KeyBox).CornerRadius = UDim.new(0, 8)
+    local kbStroke = Instance.new("UIStroke", KeyBox)
+    kbStroke.Color = Library.Theme.Stroke
+
+    local CheckBtn = Instance.new("TextButton", KeyOverlay)
+    CheckBtn.Size = UDim2.new(0.46, -20, 0, 38)
+    CheckBtn.Position = UDim2.new(0, 20, 0, 132)
+    CheckBtn.BackgroundColor3 = Library.Theme.Accent
+    CheckBtn.Font = Library.Font
+    CheckBtn.TextSize = 15
+    CheckBtn.TextColor3 = Color3.new(1, 1, 1)
+    CheckBtn.Text = "CHECK KEY"
+    Instance.new("UICorner", CheckBtn).CornerRadius = UDim.new(0, 8)
+
+    local GetKeyBtn = Instance.new("TextButton", KeyOverlay)
+    GetKeyBtn.Size = UDim2.new(0.46, -20, 0, 38)
+    GetKeyBtn.Position = UDim2.new(0.54, 0, 0, 132)
+    GetKeyBtn.BackgroundColor3 = Library.Theme.Card
+    GetKeyBtn.Font = Library.Font
+    GetKeyBtn.TextSize = 15
+    GetKeyBtn.TextColor3 = Library.Theme.Text
+    GetKeyBtn.Text = "GET KEY"
+    Instance.new("UICorner", GetKeyBtn).CornerRadius = UDim.new(0, 8)
+    local gkStroke = Instance.new("UIStroke", GetKeyBtn)
+    gkStroke.Color = Library.Theme.Accent
+
+    -- Отображение ника и времени внизу окна ключа
+    local FooterInfo = Instance.new("TextLabel", KeyOverlay)
+    FooterInfo.Size = UDim2.new(1, -20, 0, 20)
+    FooterInfo.Position = UDim2.new(0, 10, 1, -28)
+    FooterInfo.BackgroundTransparency = 1
+    FooterInfo.Font = Library.Font
+    FooterInfo.TextSize = 12
+    FooterInfo.TextColor3 = Library.Theme.SubText
+    FooterInfo.Text = "User: " .. LocalPlayer.Name .. " | Duration: " .. durationHours .. " Hours"
+
+    GetKeyBtn.MouseButton1Click:Connect(function()
+        if setclipboard then
+            setclipboard(getKeyUrl)
+        end
+        Library:Notify({
+            Title = "Clipboard",
+            Text = "Link copied: " .. getKeyUrl,
+            Duration = 3
+        })
+    end)
+
+    CheckBtn.MouseButton1Click:Connect(function()
+        if KeyBox.Text == validKey then
+            Library.KeyExpiryTimestamp = os.time() + (durationHours * 3600)
+            Library:Notify({
+                Title = "Access Granted",
+                Text = "Welcome, " .. LocalPlayer.Name .. "! Key active for " .. durationHours .. "h.",
+                Duration = 4
+            })
+            Tween(KeyOverlay, {0.35}, {Size = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 1})
+            task.wait(0.35)
+            KeyOverlay:Destroy()
+            if onSuccessCallback then
+                onSuccessCallback()
+            end
+        else
+            Library:Notify({
+                Title = "Invalid Key",
+                Text = "The entered key is incorrect!",
+                Duration = 3
+            })
+            Tween(kbStroke, {0.2}, {Color = Color3.fromRGB(255, 65, 65)})
+            task.wait(0.5)
+            Tween(kbStroke, {0.2}, {Color = Library.Theme.Stroke})
+        end
+    end)
+end
+
+-- ==========================================
+-- СОЗДАНИЕ ГЛАВНОГО ОКНА (Create:Window)
+-- ==========================================
+function CreateController:Window(options)
+    local winName = options.Name or "LEMON"
+    local winSub = options.Subtitle or "Premium UI"
+    local toggleKey = options.Keybind or Enum.KeyCode.RightControl
+    local logoId = options.Image or "rbxassetid://6031075938"
+    local mobileIconId = options.MobileImage or "rbxassetid://6031075938"
+
+    if Library.KeyExpiryTimestamp == 0 then
+        Library.KeyExpiryTimestamp = os.time() + (24 * 3600)
+    end
+
+    -- Мобильная кнопка открытия/закрытия UI (ImageButton)
+    local MobileToggleBtn = Instance.new("ImageButton", ScreenGui)
+    MobileToggleBtn.Size = UDim2.new(0, 46, 0, 46)
+    MobileToggleBtn.Position = UDim2.new(0, 18, 0.5, -23)
+    MobileToggleBtn.BackgroundColor3 = Library.Theme.Background
+    MobileToggleBtn.Image = mobileIconId
+    MobileToggleBtn.ImageColor3 = Library.Theme.AccentSecondary
+    Instance.new("UICorner", MobileToggleBtn).CornerRadius = UDim.new(0, 12)
+    ApplySnakeStroke(MobileToggleBtn, 1.8)
+    MakeDraggable(MobileToggleBtn, MobileToggleBtn)
+
+    -- Основной контейнер окна (760x480 как на скриншоте)
+    local MainFrame = Instance.new("Frame", ScreenGui)
+    MainFrame.Name = "MainWindow"
+    MainFrame.Size = UDim2.new(0, 760, 0, 480)
+    MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+    MainFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+    MainFrame.BackgroundColor3 = Library.Theme.Background
+    MainFrame.ClipsDescendants = true
+    Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 14)
+    ApplySnakeStroke(MainFrame, 2.2)
+
+    -- Подсветка посередине (эффект неонового света)
+    local CenterGlow = Instance.new("ImageLabel", MainFrame)
+    CenterGlow.Size = UDim2.new(0.9, 0, 0.9, 0)
+    CenterGlow.Position = UDim2.new(0.05, 0, 0.05, 0)
+    CenterGlow.BackgroundTransparency = 1
+    CenterGlow.Image = "rbxassetid://5028857084"
+    CenterGlow.ImageColor3 = Library.Theme.Accent
+    CenterGlow.ImageTransparency = 0.84
+    CenterGlow.ZIndex = 0
+
+    -- Функция плавного открытия / закрытия UI
+    local function SetUIVisible(state)
+        Library.Opened = state
+        if state then
+            MainFrame.Visible = true
+            Tween(MainFrame, {0.35, Enum.EasingStyle.Back}, {Size = UDim2.new(0, 760, 0, 480)})
+        else
+            local t = Tween(MainFrame, {0.25, Enum.EasingStyle.Quad}, {Size = UDim2.new(0, 0, 0, 0)})
+            t.Completed:Connect(function()
+                if not Library.Opened then MainFrame.Visible = false end
+            end)
+        end
+    end
+
+    MobileToggleBtn.MouseButton1Click:Connect(function()
+        SetUIVisible(not Library.Opened)
+    end)
+
+    UserInputService.InputBegan:Connect(function(input, gpe)
+        if not gpe and input.KeyCode == toggleKey then
+            SetUIVisible(not Library.Opened)
+        end
+    end)
+
+    -- ==========================================
+    -- ЛЕВАЯ ПАНЕЛЬ (SIDEBAR: Лого, Вкладки, Аватар + Ник + Таймер ключа)
+    -- ==========================================
+    local Sidebar = Instance.new("Frame", MainFrame)
+    Sidebar.Size = UDim2.new(0, 185, 1, 0)
+    Sidebar.BackgroundColor3 = Library.Theme.Sidebar
+    Sidebar.BorderSizePixel = 0
+    Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 14)
+
+    -- Логотип и название в левом верхнем углу (как LEMON Premium UI на фото)
+    local TopLogo = Instance.new("ImageLabel", Sidebar)
+    TopLogo.Size = UDim2.new(0, 34, 0, 34)
+    TopLogo.Position = UDim2.new(0, 16, 0, 16)
+    TopLogo.BackgroundTransparency = 1
+    TopLogo.Image = logoId
+    TopLogo.ImageColor3 = Library.Theme.AccentSecondary
+
+    local TitleLabel = Instance.new("TextLabel", Sidebar)
+    TitleLabel.Size = UDim2.new(1, -62, 0, 22)
+    TitleLabel.Position = UDim2.new(0, 56, 0, 14)
+    TitleLabel.BackgroundTransparency = 1
+    TitleLabel.Font = Library.Font
+    TitleLabel.TextSize = 20
+    TitleLabel.TextColor3 = Library.Theme.AccentSecondary
+    TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    TitleLabel.Text = winName
+
+    local SubTitleLabel = Instance.new("TextLabel", Sidebar)
+    SubTitleLabel.Size = UDim2.new(1, -62, 0, 16)
+    SubTitleLabel.Position = UDim2.new(0, 56, 0, 35)
+    SubTitleLabel.BackgroundTransparency = 1
+    SubTitleLabel.Font = Library.Font
+    SubTitleLabel.TextSize = 12
+    SubTitleLabel.TextColor3 = Library.Theme.SubText
+    SubTitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    SubTitleLabel.Text = winSub
+
+    -- Контейнер кнопок вкладок
+    local TabButtonsHolder = Instance.new("ScrollingFrame", Sidebar)
+    TabButtonsHolder.Size = UDim2.new(1, -16, 1, -155)
+    TabButtonsHolder.Position = UDim2.new(0, 8, 0, 68)
+    TabButtonsHolder.BackgroundTransparency = 1
+    TabButtonsHolder.ScrollBarThickness = 0
+    local TabListLayout = Instance.new("UIListLayout", TabButtonsHolder)
+    TabListLayout.Padding = UDim.new(0, 6)
+
+    -- Нижняя карточка профиля игрока (Лицо игрока, ник вверху, время ключа внизу)
+    local ProfileCard = Instance.new("Frame", Sidebar)
+    ProfileCard.Size = UDim2.new(1, -20, 0, 52)
+    ProfileCard.Position = UDim2.new(0, 10, 1, -76)
+    ProfileCard.BackgroundColor3 = Library.Theme.Card
+    Instance.new("UICorner", ProfileCard).CornerRadius = UDim.new(0, 10)
+    local pStroke = Instance.new("UIStroke", ProfileCard)
+    pStroke.Color = Library.Theme.Stroke
+
+    local AvatarImg = Instance.new("ImageLabel", ProfileCard)
+    AvatarImg.Size = UDim2.new(0, 36, 0, 36)
+    AvatarImg.Position = UDim2.new(0, 8, 0.5, -18)
+    AvatarImg.BackgroundColor3 = Library.Theme.Background
+    Instance.new("UICorner", AvatarImg).CornerRadius = UDim.new(1, 0)
+    task.spawn(function()
+        local thumb = Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+        AvatarImg.Image = thumb
+    end)
+
+    local PlayerNameLbl = Instance.new("TextLabel", ProfileCard)
+    PlayerNameLbl.Size = UDim2.new(1, -54, 0, 18)
+    PlayerNameLbl.Position = UDim2.new(0, 50, 0, 8)
+    PlayerNameLbl.BackgroundTransparency = 1
+    PlayerNameLbl.Font = Library.Font
+    PlayerNameLbl.TextSize = 13
+    PlayerNameLbl.TextColor3 = Library.Theme.Text
+    PlayerNameLbl.TextXAlignment = Enum.TextXAlignment.Left
+    PlayerNameLbl.Text = LocalPlayer.Name
+
+    local KeyTimerLbl = Instance.new("TextLabel", ProfileCard)
+    KeyTimerLbl.Size = UDim2.new(1, -54, 0, 16)
+    KeyTimerLbl.Position = UDim2.new(0, 50, 0, 26)
+    KeyTimerLbl.BackgroundTransparency = 1
+    KeyTimerLbl.Font = Library.Font
+    KeyTimerLbl.TextSize = 11
+    KeyTimerLbl.TextColor3 = Library.Theme.AccentSecondary
+    KeyTimerLbl.TextXAlignment = Enum.TextXAlignment.Left
+    KeyTimerLbl.Text = "Key: 23:59:59"
+
+    -- Обновление таймера ключа в реальном времени
+    task.spawn(function()
+        while MainFrame and MainFrame.Parent do
+            local rem = math.max(0, Library.KeyExpiryTimestamp - os.time())
+            local h = math.floor(rem / 3600)
+            local m = math.floor((rem % 3600) / 60)
+            local s = rem % 60
+            KeyTimerLbl.Text = string.format("%02dh %02dm %02ds", h, m, s)
+            task.wait(1)
+        end
+    end)
+
+    local VersionLbl = Instance.new("TextLabel", Sidebar)
+    VersionLbl.Size = UDim2.new(1, -24, 0, 16)
+    VersionLbl.Position = UDim2.new(0, 14, 1, -20)
+    VersionLbl.BackgroundTransparency = 1
+    VersionLbl.Font = Library.Font
+    VersionLbl.TextSize = 11
+    VersionLbl.TextColor3 = Library.Theme.SubText
+    VersionLbl.TextXAlignment = Enum.TextXAlignment.Left
+    VersionLbl.Text = "v1.0.0"
+
+    -- ==========================================
+    -- ВЕРХНЯЯ ПАНЕЛЬ ОКНА (Топ-бар для перетаскивания, свернуть и закрыть)
+    -- ==========================================
+    local TopBar = Instance.new("Frame", MainFrame)
+    TopBar.Size = UDim2.new(1, -185, 0, 42)
+    TopBar.Position = UDim2.new(0, 185, 0, 0)
+    TopBar.BackgroundTransparency = 1
+    MakeDraggable(TopBar, MainFrame)
+
+    local MinimizeBtn = Instance.new("TextButton", TopBar)
+    MinimizeBtn.Size = UDim2.new(0, 28, 0, 28)
+    MinimizeBtn.Position = UDim2.new(1, -68, 0, 8)
+    MinimizeBtn.BackgroundTransparency = 1
+    MinimizeBtn.Font = Library.Font
+    MinimizeBtn.TextSize = 18
+    MinimizeBtn.TextColor3 = Library.Theme.SubText
+    MinimizeBtn.Text = "-"
+    MinimizeBtn.MouseButton1Click:Connect(function()
+        SetUIVisible(false)
+    end)
+
+    local CloseBtn = Instance.new("TextButton", TopBar)
+    CloseBtn.Size = UDim2.new(0, 28, 0, 28)
+    CloseBtn.Position = UDim2.new(1, -36, 0, 8)
+    CloseBtn.BackgroundTransparency = 1
+    CloseBtn.Font = Library.Font
+    CloseBtn.TextSize = 18
+    CloseBtn.TextColor3 = Library.Theme.SubText
+    CloseBtn.Text = "X"
+    CloseBtn.MouseButton1Click:Connect(function()
+        ScreenGui:Destroy()
+    end)
+
+    -- Контейнер страниц вкладок
+    local PagesContainer = Instance.new("Frame", MainFrame)
+    PagesContainer.Size = UDim2.new(1, -205, 1, -52)
+    PagesContainer.Position = UDim2.new(0, 195, 0, 42)
+    PagesContainer.BackgroundTransparency = 1
+
+    local WindowObj = {
+        Tabs = {},
+        FirstTab = true
+    }
+
+    -- Вспомогательная функция создания элементов внутри колонки/секции
+    local function AttachElementConstructors(containerFrame)
+        local Elements = {}
+
+        -- 1. TOGGLE (С поддержкой привязки Colorpicker и Keybind!)
+        function Elements:Toggle(opts)
+            local name = opts.Name or "Toggle"
+            local flag = opts.Flag or name
+            local default = opts.Default or false
+            local callback = opts.Callback or function() end
+
+            Library.Flags[flag] = default
+
+            local Row = Instance.new("Frame", containerFrame)
+            Row.Size = UDim2.new(1, 0, 0, 32)
+            Row.BackgroundTransparency = 1
+
+            local Lbl = Instance.new("TextLabel", Row)
+            Lbl.Size = UDim2.new(1, -110, 1, 0)
+            Lbl.BackgroundTransparency = 1
+            Lbl.Font = Library.Font
+            Lbl.TextSize = 14
+            Lbl.TextColor3 = Library.Theme.Text
+            Lbl.TextXAlignment = Enum.TextXAlignment.Left
+            Lbl.Text = name
+
+            -- Переключатель-капсула как на скриншоте
+            local SwitchBg = Instance.new("TextButton", Row)
+            SwitchBg.Size = UDim2.new(0, 40, 0, 20)
+            SwitchBg.Position = UDim2.new(1, -42, 0.5, -10)
+            SwitchBg.BackgroundColor3 = default and Library.Theme.Accent or Color3.fromRGB(45, 40, 62)
+            SwitchBg.Text = ""
+            SwitchBg.AutoButtonColor = false
+            Instance.new("UICorner", SwitchBg).CornerRadius = UDim.new(1, 0)
+
+            local Knob = Instance.new("Frame", SwitchBg)
+            Knob.Size = UDim2.new(0, 16, 0, 16)
+            Knob.Position = default and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
+            Knob.BackgroundColor3 = Color3.new(1, 1, 1)
+            Instance.new("UICorner", Knob).CornerRadius = UDim.new(1, 0)
+
+            local function SetState(val)
+                Library.Flags[flag] = val
+                Tween(SwitchBg, {0.2}, {BackgroundColor3 = val and Library.Theme.Accent or Color3.fromRGB(45, 40, 62)})
+                Tween(Knob, {0.2, Enum.EasingStyle.Back}, {Position = val and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)})
+                callback(val)
+            end
+
+            Library.FlagCallbacks[flag] = SetState
+
+            SwitchBg.MouseButton1Click:Connect(function()
+                SetState(not Library.Flags[flag])
+            end)
+
+            local ToggleHandle = {}
+            local rightOffset = -48
+
+            -- Привязка 2D Colorpicker с HEX к тогглу
+            function ToggleHandle:Colorpicker(cpOpts)
+                local cpFlag = cpOpts.Flag or (flag .. "_Color")
+                local defaultCol = cpOpts.Default or Color3.fromRGB(183, 131, 255)
+                local cpCallback = cpOpts.Callback or function() end
+                Library.Flags[cpFlag] = defaultCol
+
+                local ColorBtn = Instance.new("TextButton", Row)
+                ColorBtn.Size = UDim2.new(0, 22, 0, 18)
+                ColorBtn.Position = UDim2.new(1, rightOffset - 22, 0.5, -9)
+                ColorBtn.BackgroundColor3 = defaultCol
+                ColorBtn.Text = ""
+                Instance.new("UICorner", ColorBtn).CornerRadius = UDim.new(0, 4)
+                local cStroke = Instance.new("UIStroke", ColorBtn)
+                cStroke.Color = Color3.new(1, 1, 1)
+                cStroke.Thickness = 1
+                rightOffset = rightOffset - 28
+
+                -- Всплывающая 2D палитра с HEX
+                local PickerWin = Instance.new("Frame", ScreenGui)
+                PickerWin.Size = UDim2.new(0, 210, 0, 195)
+                PickerWin.Visible = false
+                PickerWin.BackgroundColor3 = Library.Theme.Card
+                PickerWin.ZIndex = 50
+                Instance.new("UICorner", PickerWin).CornerRadius = UDim.new(0, 8)
+                ApplySnakeStroke(PickerWin, 1.5)
+
+                local h, s, v = Color3.toHSV(defaultCol)
+
+                local SVBox = Instance.new("ImageButton", PickerWin)
+                SVBox.Size = UDim2.new(0, 160, 0, 130)
+                SVBox.Position = UDim2.new(0, 10, 0, 10)
+                SVBox.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+                SVBox.Image = "rbxassetid://4155801252"
+                SVBox.ZIndex = 51
+                Instance.new("UICorner", SVBox).CornerRadius = UDim.new(0, 6)
+
+                local HueBar = Instance.new("ImageButton", PickerWin)
+                HueBar.Size = UDim2.new(0, 20, 0, 130)
+                HueBar.Position = UDim2.new(0, 178, 0, 10)
+                HueBar.BackgroundColor3 = Color3.new(1, 1, 1)
+                HueBar.ZIndex = 51
+                Instance.new("UICorner", HueBar).CornerRadius = UDim.new(0, 6)
+
+                local HueGrad = Instance.new("UIGradient", HueBar)
+                HueGrad.Rotation = 90
+                HueGrad.Color = ColorSequence.new({
+                    ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)),
+                    ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+                    ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
+                    ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
+                    ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
+                    ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+                    ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0))
+                })
+
+                local HexInput = Instance.new("TextBox", PickerWin)
+                HexInput.Size = UDim2.new(1, -20, 0, 32)
+                HexInput.Position = UDim2.new(0, 10, 0, 150)
+                HexInput.BackgroundColor3 = Library.Theme.Background
+                HexInput.Font = Library.Font
+                HexInput.TextSize = 13
+                HexInput.TextColor3 = Library.Theme.Text
+                HexInput.Text = ColorToHex(defaultCol)
+                HexInput.ZIndex = 51
+                Instance.new("UICorner", HexInput).CornerRadius = UDim.new(0, 6)
+
+                local function ApplyColor(newCol)
+                    Library.Flags[cpFlag] = newCol
+                    ColorBtn.BackgroundColor3 = newCol
+                    HexInput.Text = ColorToHex(newCol)
+                    cpCallback(newCol)
+                end
+
+                Library.FlagCallbacks[cpFlag] = function(col)
+                    if typeof(col) == "Color3" then
+                        h, s, v = Color3.toHSV(col)
+                        SVBox.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+                        ApplyColor(col)
+                    end
+                end
+
+                local draggingSV, draggingHue = false, false
+                SVBox.MouseButton1Down:Connect(function() draggingSV = true end)
+                HueBar.MouseButton1Down:Connect(function() draggingHue = true end)
+                UserInputService.InputEnded:Connect(function(inp)
+                    if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                        draggingSV, draggingHue = false, false
+                    end
+                end)
+
+                UserInputService.InputChanged:Connect(function(inp)
+                    if inp.UserInputType == Enum.UserInputType.MouseMovement then
+                        if draggingSV then
+                            local relX = math.clamp((inp.Position.X - SVBox.AbsolutePosition.X) / SVBox.AbsoluteSize.X, 0, 1)
+                            local relY = math.clamp((inp.Position.Y - SVBox.AbsolutePosition.Y) / SVBox.AbsoluteSize.Y, 0, 1)
+                            s = relX
+                            v = 1 - relY
+                            ApplyColor(Color3.fromHSV(h, s, v))
+                        elseif draggingHue then
+                            local relY = math.clamp((inp.Position.Y - HueBar.AbsolutePosition.Y) / HueBar.AbsoluteSize.Y, 0, 1)
+                            h = relY
+                            SVBox.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+                            ApplyColor(Color3.fromHSV(h, s, v))
+                        end
+                    end
+                end)
+
+                HexInput.FocusLost:Connect(function()
+                    local parsed = HexToColor(HexInput.Text)
+                    if parsed then
+                        h, s, v = Color3.toHSV(parsed)
+                        SVBox.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+                        ApplyColor(parsed)
+                    else
+                        HexInput.Text = ColorToHex(Library.Flags[cpFlag])
+                    end
+                end)
+
+                ColorBtn.MouseButton1Click:Connect(function()
+                    PickerWin.Visible = not PickerWin.Visible
+                    PickerWin.Position = UDim2.new(0, ColorBtn.AbsolutePosition.X - 180, 0, ColorBtn.AbsolutePosition.Y + 24)
+                end)
+
+                return ToggleHandle
+            end
+
+            -- Привязка Keybind к тогглу
+            function ToggleHandle:Keybind(kbOpts)
+                local kbFlag = kbOpts.Flag or (flag .. "_Key")
+                local defaultKey = kbOpts.Default or Enum.KeyCode.Unknown
+                Library.Flags[kbFlag] = defaultKey
+
+                local BindBtn = Instance.new("TextButton", Row)
+                BindBtn.Size = UDim2.new(0, 52, 0, 20)
+                BindBtn.Position = UDim2.new(1, rightOffset - 52, 0.5, -10)
+                BindBtn.BackgroundColor3 = Library.Theme.Background
+                BindBtn.Font = Library.Font
+                BindBtn.TextSize = 11
+                BindBtn.TextColor3 = Library.Theme.SubText
+                BindBtn.Text = defaultKey == Enum.KeyCode.Unknown and "[None]" or "[" .. defaultKey.Name .. "]"
+                Instance.new("UICorner", BindBtn).CornerRadius = UDim.new(0, 4)
+                rightOffset = rightOffset - 58
+
+                local listening = false
+                BindBtn.MouseButton1Click:Connect(function()
+                    listening = true
+                    BindBtn.Text = "[...]"
+                end)
+
+                Library.FlagCallbacks[kbFlag] = function(newKey)
+                    Library.Flags[kbFlag] = newKey
+                    BindBtn.Text = newKey == Enum.KeyCode.Unknown and "[None]" or "[" .. newKey.Name .. "]"
+                end
+
+                UserInputService.InputBegan:Connect(function(inp, gpe)
+                    if listening and inp.UserInputType == Enum.UserInputType.Keyboard then
+                        listening = false
+                        Library.Flags[kbFlag] = inp.KeyCode
+                        BindBtn.Text = "[" .. inp.KeyCode.Name .. "]"
+                    elseif not gpe and inp.KeyCode == Library.Flags[kbFlag] and Library.Flags[kbFlag] ~= Enum.KeyCode.Unknown then
+                        SetState(not Library.Flags[flag])
+                    end
+                end)
+
+                Library.Keybinds[name] = {Flag = kbFlag, ToggleFlag = flag}
+                return ToggleHandle
+            end
+
+            return ToggleHandle
+        end
+
+        -- 2. SLIDER
+        function Elements:Slider(opts)
+            local name = opts.Name or "Slider"
+            local flag = opts.Flag or name
+            local min = opts.Min or 0
+            local max = opts.Max or 100
+            local default = opts.Default or min
+            local decimals = opts.Decimals or 0
+            local callback = opts.Callback or function() end
+
+            Library.Flags[flag] = default
+
+            local Holder = Instance.new("Frame", containerFrame)
+            Holder.Size = UDim2.new(1, 0, 0, 34)
+            Holder.BackgroundTransparency = 1
+
+            local Lbl = Instance.new("TextLabel", Holder)
+            Lbl.Size = UDim2.new(0.45, 0, 1, 0)
+            Lbl.BackgroundTransparency = 1
+            Lbl.Font = Library.Font
+            Lbl.TextSize = 14
+            Lbl.TextColor3 = Library.Theme.Text
+            Lbl.TextXAlignment = Enum.TextXAlignment.Left
+            Lbl.Text = name
+
+            local ValLbl = Instance.new("TextLabel", Holder)
+            ValLbl.Size = UDim2.new(0, 44, 1, 0)
+            ValLbl.Position = UDim2.new(1, -44, 0, 0)
+            ValLbl.BackgroundTransparency = 1
+            ValLbl.Font = Library.Font
+            ValLbl.TextSize = 13
+            ValLbl.TextColor3 = Library.Theme.Text
+            ValLbl.TextXAlignment = Enum.TextXAlignment.Right
+            ValLbl.Text = tostring(default)
+
+            local Track = Instance.new("TextButton", Holder)
+            Track.Size = UDim2.new(0.55, -52, 0, 6)
+            Track.Position = UDim2.new(0.45, 0, 0.5, -3)
+            Track.BackgroundColor3 = Color3.fromRGB(42, 36, 62)
+            Track.Text = ""
+            Track.AutoButtonColor = false
+            Instance.new("UICorner", Track).CornerRadius = UDim.new(1, 0)
+
+            local Fill = Instance.new("Frame", Track)
+            Fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
+            Fill.BackgroundColor3 = Library.Theme.Accent
+            Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
+
+            local Dot = Instance.new("Frame", Fill)
+            Dot.Size = UDim2.new(0, 12, 0, 12)
+            Dot.Position = UDim2.new(1, -6, 0.5, -6)
+            Dot.BackgroundColor3 = Library.Theme.AccentSecondary
+            Instance.new("UICorner", Dot).CornerRadius = UDim.new(1, 0)
+
+            local function SetValue(val)
+                val = math.clamp(val, min, max)
+                if decimals == 0 then
+                    val = math.floor(val + 0.5)
+                else
+                    local mult = 10 ^ decimals
+                    val = math.floor(val * mult + 0.5) / mult
+                end
+                Library.Flags[flag] = val
+                ValLbl.Text = tostring(val)
+                Tween(Fill, {0.08}, {Size = UDim2.new((val - min) / (max - min), 0, 1, 0)})
+                callback(val)
+            end
+
+            Library.FlagCallbacks[flag] = SetValue
+
+            local dragging = false
+            Track.MouseButton1Down:Connect(function() dragging = true end)
+            UserInputService.InputEnded:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    dragging = false
+                end
+            end)
+            UserInputService.InputChanged:Connect(function(inp)
+                if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+                    local pct = math.clamp((inp.Position.X - Track.AbsolutePosition.X) / Track.AbsoluteSize.X, 0, 1)
+                    SetValue(min + (max - min) * pct)
+                end
+            end)
+        end
+
+        -- 3. DROPDOWN
+        function Elements:Dropdown(opts)
+            local name = opts.Name or "Dropdown"
+            local flag = opts.Flag or name
+            local list = opts.List or {"Option 1", "Option 2"}
+            local default = opts.Default or list[1]
+            local callback = opts.Callback or function() end
+
+            Library.Flags[flag] = default
+
+            local Holder = Instance.new("Frame", containerFrame)
+            Holder.Size = UDim2.new(1, 0, 0, 34)
+            Holder.BackgroundTransparency = 1
+            Holder.ClipsDescendants = true
+
+            local Lbl = Instance.new("TextLabel", Holder)
+            Lbl.Size = UDim2.new(0.45, 0, 0, 34)
+            Lbl.BackgroundTransparency = 1
+            Lbl.Font = Library.Font
+            Lbl.TextSize = 14
+            Lbl.TextColor3 = Library.Theme.Text
+            Lbl.TextXAlignment = Enum.TextXAlignment.Left
+            Lbl.Text = name
+
+            local DropBtn = Instance.new("TextButton", Holder)
+            DropBtn.Size = UDim2.new(0.55, 0, 0, 28)
+            DropBtn.Position = UDim2.new(0.45, 0, 0, 3)
+            DropBtn.BackgroundColor3 = Library.Theme.Background
+            DropBtn.Font = Library.Font
+            DropBtn.TextSize = 13
+            DropBtn.TextColor3 = Library.Theme.Text
+            DropBtn.Text = "  " .. tostring(default) .. "  v"
+            DropBtn.TextXAlignment = Enum.TextXAlignment.Left
+            Instance.new("UICorner", DropBtn).CornerRadius = UDim.new(0, 6)
+            local dStroke = Instance.new("UIStroke", DropBtn)
+            dStroke.Color = Library.Theme.Stroke
+
+            local ListFrame = Instance.new("Frame", Holder)
+            ListFrame.Size = UDim2.new(0.55, 0, 0, #list * 26)
+            ListFrame.Position = UDim2.new(0.45, 0, 0, 34)
+            ListFrame.BackgroundColor3 = Library.Theme.Background
+            Instance.new("UICorner", ListFrame).CornerRadius = UDim.new(0, 6)
+            local lLayout = Instance.new("UIListLayout", ListFrame)
+
+            local expanded = false
+            local function SelectItem(item)
+                Library.Flags[flag] = item
+                DropBtn.Text = "  " .. tostring(item) .. "  v"
+                callback(item)
+            end
+            Library.FlagCallbacks[flag] = SelectItem
+
+            for _, item in ipairs(list) do
+                local OptBtn = Instance.new("TextButton", ListFrame)
+                OptBtn.Size = UDim2.new(1, 0, 0, 26)
+                OptBtn.BackgroundTransparency = 1
+                OptBtn.Font = Library.Font
+                OptBtn.TextSize = 13
+                OptBtn.TextColor3 = Library.Theme.SubText
+                OptBtn.Text = tostring(item)
+                OptBtn.MouseButton1Click:Connect(function()
+                    SelectItem(item)
+                    expanded = false
+                    Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, 34)})
+                end)
+            end
+
+            DropBtn.MouseButton1Click:Connect(function()
+                expanded = not expanded
+                Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, expanded and (38 + #list * 26) or 34)})
+            end)
+        end
+
+        -- 4. TEXTBOX
+        function Elements:Textbox(opts)
+            local name = opts.Name or "Textbox"
+            local flag = opts.Flag or name
+            local default = opts.Default or ""
+            local placeholder = opts.Placeholder or "Type here..."
+            local callback = opts.Callback or function() end
+
+            Library.Flags[flag] = default
+
+            local Holder = Instance.new("Frame", containerFrame)
+            Holder.Size = UDim2.new(1, 0, 0, 34)
+            Holder.BackgroundTransparency = 1
+
+            local Lbl = Instance.new("TextLabel", Holder)
+            Lbl.Size = UDim2.new(0.45, 0, 1, 0)
+            Lbl.BackgroundTransparency = 1
+            Lbl.Font = Library.Font
+            Lbl.TextSize = 14
+            Lbl.TextColor3 = Library.Theme.Text
+            Lbl.TextXAlignment = Enum.TextXAlignment.Left
+            Lbl.Text = name
+
+            local Box = Instance.new("TextBox", Holder)
+            Box.Size = UDim2.new(0.55, 0, 0, 28)
+            Box.Position = UDim2.new(0.45, 0, 0, 3)
+            Box.BackgroundColor3 = Library.Theme.Background
+            Box.Font = Library.Font
+            Box.TextSize = 13
+            Box.TextColor3 = Library.Theme.Text
+            Box.PlaceholderText = placeholder
+            Box.Text = default
+            Instance.new("UICorner", Box).CornerRadius = UDim.new(0, 6)
+            local bStroke = Instance.new("UIStroke", Box)
+            bStroke.Color = Library.Theme.Stroke
+
+            Box.FocusLost:Connect(function()
+                Library.Flags[flag] = Box.Text
+                callback(Box.Text)
+            end)
+
+            Library.FlagCallbacks[flag] = function(val)
+                Box.Text = tostring(val)
+                Library.Flags[flag] = tostring(val)
+            end
+        end
+
+        -- 5. BUTTON
+        function Elements:Button(opts)
+            local name = opts.Name or "Button"
+            local callback = opts.Callback or function() end
+
+            local Btn = Instance.new("TextButton", containerFrame)
+            Btn.Size = UDim2.new(1, 0, 0, 32)
+            Btn.BackgroundColor3 = Library.Theme.Accent
+            Btn.Font = Library.Font
+            Btn.TextSize = 14
+            Btn.TextColor3 = Color3.new(1, 1, 1)
+            Btn.Text = name
+            Instance.new("UICorner", Btn).CornerRadius = UDim.new(0, 8)
+
+            Btn.MouseButton1Click:Connect(function()
+                Tween(Btn, {0.1}, {BackgroundColor3 = Library.Theme.AccentSecondary})
+                task.wait(0.1)
+                Tween(Btn, {0.1}, {BackgroundColor3 = Library.Theme.Accent})
+                callback()
+            end)
+        end
+
+        -- 6. LABEL
+        function Elements:Label(opts)
+            local text = type(opts) == "string" and opts or (opts.Text or "Label")
+            local Lbl = Instance.new("TextLabel", containerFrame)
+            Lbl.Size = UDim2.new(1, 0, 0, 22)
+            Lbl.BackgroundTransparency = 1
+            Lbl.Font = Library.Font
+            Lbl.TextSize = 13
+            Lbl.TextColor3 = Library.Theme.SubText
+            Lbl.TextXAlignment = Enum.TextXAlignment.Left
+            Lbl.Text = text
+            return {
+                SetText = function(_, t) Lbl.Text = t end
+            }
+        end
+
+        return Elements
+    end
+
+    -- ==========================================
+    -- СОЗДАНИЕ ВКЛАДКИ (Create:Tab) + БЕСКОНЕЧНЫЕ PAGES
+    -- ==========================================
+    function WindowObj:Tab(opts)
+        local tabName = opts.Name or "Tab"
+        local tabIcon = opts.Image or "rbxassetid://6031075938"
+
+        local TabBtn = Instance.new("TextButton", TabButtonsHolder)
+        TabBtn.Size = UDim2.new(1, 0, 0, 38)
+        TabBtn.BackgroundColor3 = Library.Theme.Card
+        TabBtn.BackgroundTransparency = WindowObj.FirstTab and 0 or 1
+        TabBtn.Text = ""
+        Instance.new("UICorner", TabBtn).CornerRadius = UDim.new(0, 8)
+
+        local TabStroke = Instance.new("UIStroke", TabBtn)
+        TabStroke.Color = Library.Theme.Accent
+        TabStroke.Enabled = WindowObj.FirstTab
+
+        local Icon = Instance.new("ImageLabel", TabBtn)
+        Icon.Size = UDim2.new(0, 20, 0, 20)
+        Icon.Position = UDim2.new(0, 12, 0.5, -10)
+        Icon.BackgroundTransparency = 1
+        Icon.Image = tabIcon
+        Icon.ImageColor3 = WindowObj.FirstTab and Library.Theme.AccentSecondary or Library.Theme.SubText
+
+        local NameLbl = Instance.new("TextLabel", TabBtn)
+        NameLbl.Size = UDim2.new(1, -44, 1, 0)
+        NameLbl.Position = UDim2.new(0, 40, 0, 0)
+        NameLbl.BackgroundTransparency = 1
+        NameLbl.Font = Library.Font
+        NameLbl.TextSize = 15
+        NameLbl.TextColor3 = WindowObj.FirstTab and Library.Theme.Text or Library.Theme.SubText
+        NameLbl.TextXAlignment = Enum.TextXAlignment.Left
+        NameLbl.Text = tabName
+
+        -- Основная страница вкладки
+        local TabPage = Instance.new("Frame", PagesContainer)
+        TabPage.Size = UDim2.new(1, 0, 1, 0)
+        TabPage.BackgroundTransparency = 1
+        TabPage.Visible = WindowObj.FirstTab
+
+        -- Верхняя панель подстраниц (Page 1, Page 2, Page 3...)
+        local SubPageBar = Instance.new("ScrollingFrame", TabPage)
+        SubPageBar.Size = UDim2.new(1, 0, 0, 30)
+        SubPageBar.BackgroundTransparency = 1
+        SubPageBar.ScrollBarThickness = 0
+        SubPageBar.Visible = false
+        local SubPageLayout = Instance.new("UIListLayout", SubPageBar)
+        SubPageLayout.FillDirection = Enum.FillDirection.Horizontal
+        SubPageLayout.Padding = UDim.new(0, 8)
+
+        local SubPagesHolder = Instance.new("Frame", TabPage)
+        SubPagesHolder.Size = UDim2.new(1, 0, 1, 0)
+        SubPagesHolder.BackgroundTransparency = 1
+
+        local function ActivateTab()
+            for _, t in ipairs(WindowObj.Tabs) do
+                t.Page.Visible = false
+                Tween(t.Btn, {0.2}, {BackgroundTransparency = 1})
+                t.Stroke.Enabled = false
+                t.Icon.ImageColor3 = Library.Theme.SubText
+                t.Lbl.TextColor3 = Library.Theme.SubText
+            end
+            TabPage.Visible = true
+            Tween(TabBtn, {0.2}, {BackgroundTransparency = 0})
+            TabStroke.Enabled = true
+            Icon.ImageColor3 = Library.Theme.AccentSecondary
+            NameLbl.TextColor3 = Library.Theme.Text
+        end
+
+        TabBtn.MouseButton1Click:Connect(ActivateTab)
+        table.insert(WindowObj.Tabs, {Btn = TabBtn, Page = TabPage, Stroke = TabStroke, Icon = Icon, Lbl = NameLbl})
+        WindowObj.FirstTab = false
+
+        local TabObj = {Pages = {}}
+
+        -- Создание бесконечных Pages внутри вкладки (Page 1, Page 2 и т.д.)
+        function TabObj:Page(pageOpts)
+            local pageTitle = type(pageOpts) == "string" and pageOpts or (pageOpts and pageOpts.Name or ("Page " .. (#TabObj.Pages + 1)))
+            local isFirstPage = (#TabObj.Pages == 0)
+
+            if not isFirstPage then
+                SubPageBar.Visible = true
+                SubPagesHolder.Size = UDim2.new(1, 0, 1, -36)
+                SubPagesHolder.Position = UDim2.new(0, 0, 0, 36)
+            end
+
+            local PageBtn = Instance.new("TextButton", SubPageBar)
+            PageBtn.Size = UDim2.new(0, 95, 0, 26)
+            PageBtn.BackgroundColor3 = isFirstPage and Library.Theme.Accent or Library.Theme.Card
+            PageBtn.Font = Library.Font
+            PageBtn.TextSize = 13
+            PageBtn.TextColor3 = Color3.new(1, 1, 1)
+            PageBtn.Text = pageTitle
+            Instance.new("UICorner", PageBtn).CornerRadius = UDim.new(0, 6)
+
+            local PageFrame = Instance.new("Frame", SubPagesHolder)
+            PageFrame.Size = UDim2.new(1, 0, 1, 0)
+            PageFrame.BackgroundTransparency = 1
+            PageFrame.Visible = isFirstPage
+
+            -- Две колонки карточек (Левая и Правая, как на скриншоте)
+            local LeftCol = Instance.new("ScrollingFrame", PageFrame)
+            LeftCol.Size = UDim2.new(0.5, -6, 1, 0)
+            LeftCol.BackgroundTransparency = 1
+            LeftCol.ScrollBarThickness = 2
+            local LeftLayout = Instance.new("UIListLayout", LeftCol)
+            LeftLayout.Padding = UDim.new(0, 10)
+
+            local RightCol = Instance.new("ScrollingFrame", PageFrame)
+            RightCol.Size = UDim2.new(0.5, -6, 1, 0)
+            RightCol.Position = UDim2.new(0.5, 6, 0, 0)
+            RightCol.BackgroundTransparency = 1
+            RightCol.ScrollBarThickness = 2
+            local RightLayout = Instance.new("UIListLayout", RightCol)
+            RightLayout.Padding = UDim.new(0, 10)
+
+            PageBtn.MouseButton1Click:Connect(function()
+                for _, p in ipairs(TabObj.Pages) do
+                    p.Frame.Visible = false
+                    Tween(p.Btn, {0.2}, {BackgroundColor3 = Library.Theme.Card})
+                end
+                PageFrame.Visible = true
+                Tween(PageBtn, {0.2}, {BackgroundColor3 = Library.Theme.Accent})
+            end)
+
+            table.insert(TabObj.Pages, {Btn = PageBtn, Frame = PageFrame})
+
+            local PageObj = {}
+            function PageObj:Section(secOpts)
+                local secName = secOpts.Name or "Section"
+                local secSide = secOpts.Side or "Left"
+                local secIcon = secOpts.Image or "rbxassetid://6031075938"
+                local targetCol = (secSide == "Right") and RightCol or LeftCol
+
+                local Card = Instance.new("Frame", targetCol)
+                Card.Size = UDim2.new(1, 0, 0, 44)
+                Card.BackgroundColor3 = Library.Theme.Card
+                Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 10)
+                local cStroke = Instance.new("UIStroke", Card)
+                cStroke.Color = Library.Theme.Stroke
+
+                local SIcon = Instance.new("ImageLabel", Card)
+                SIcon.Size = UDim2.new(0, 18, 0, 18)
+                SIcon.Position = UDim2.new(0, 12, 0, 11)
+                SIcon.BackgroundTransparency = 1
+                SIcon.Image = secIcon
+                SIcon.ImageColor3 = Library.Theme.AccentSecondary
+
+                local STitle = Instance.new("TextLabel", Card)
+                STitle.Size = UDim2.new(1, -44, 0, 20)
+                STitle.Position = UDim2.new(0, 36, 0, 10)
+                STitle.BackgroundTransparency = 1
+                STitle.Font = Library.Font
+                STitle.TextSize = 15
+                STitle.TextColor3 = Library.Theme.Text
+                STitle.TextXAlignment = Enum.TextXAlignment.Left
+                STitle.Text = secName
+
+                local Content = Instance.new("Frame", Card)
+                Content.Size = UDim2.new(1, -24, 0, 0)
+                Content.Position = UDim2.new(0, 12, 0, 38)
+                Content.BackgroundTransparency = 1
+
+                local ContentLayout = Instance.new("UIListLayout", Content)
+                ContentLayout.Padding = UDim.new(0, 6)
+
+                ContentLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                    Content.Size = UDim2.new(1, -24, 0, ContentLayout.AbsoluteContentSize.Y)
+                    Card.Size = UDim2.new(1, 0, 0, ContentLayout.AbsoluteContentSize.Y + 48)
+                    targetCol.CanvasSize = UDim2.new(0, 0, 0, targetCol.UIListLayout.AbsoluteContentSize.Y + 12)
+                end)
+
+                return AttachElementConstructors(Content)
+            end
+
+            return PageObj
+        end
+
+        -- Если пользователь создает Section напрямую в Tab (без вызова :Page), автоматически создается Page 1
+        function TabObj:Section(secOpts)
+            if #TabObj.Pages == 0 then
+                TabObj:Page({Name = "Page 1"})
+            end
+            local firstPageFrame = TabObj.Pages[1].Frame
+            local targetCol = (secOpts.Side == "Right") and firstPageFrame:GetChildren()[2] or firstPageFrame:GetChildren()[1]
+
+            local Card = Instance.new("Frame", targetCol)
+            Card.Size = UDim2.new(1, 0, 0, 44)
+            Card.BackgroundColor3 = Library.Theme.Card
+            Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 10)
+            local cStroke = Instance.new("UIStroke", Card)
+            cStroke.Color = Library.Theme.Stroke
+
+            local SIcon = Instance.new("ImageLabel", Card)
+            SIcon.Size = UDim2.new(0, 18, 0, 18)
+            SIcon.Position = UDim2.new(0, 12, 0, 11)
+            SIcon.BackgroundTransparency = 1
+            SIcon.Image = secOpts.Image or "rbxassetid://6031075938"
+            SIcon.ImageColor3 = Library.Theme.AccentSecondary
+
+            local STitle = Instance.new("TextLabel", Card)
+            STitle.Size = UDim2.new(1, -44, 0, 20)
+            STitle.Position = UDim2.new(0, 36, 0, 10)
+            STitle.BackgroundTransparency = 1
+            STitle.Font = Library.Font
+            STitle.TextSize = 15
+            STitle.TextColor3 = Library.Theme.Text
+            STitle.TextXAlignment = Enum.TextXAlignment.Left
+            STitle.Text = secOpts.Name or "Section"
+
+            local Content = Instance.new("Frame", Card)
+            Content.Size = UDim2.new(1, -24, 0, 0)
+            Content.Position = UDim2.new(0, 12, 0, 38)
+            Content.BackgroundTransparency = 1
+
+            local ContentLayout = Instance.new("UIListLayout", Content)
+            ContentLayout.Padding = UDim.new(0, 6)
+
+            ContentLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                Content.Size = UDim2.new(1, -24, 0, ContentLayout.AbsoluteContentSize.Y)
+                Card.Size = UDim2.new(1, 0, 0, ContentLayout.AbsoluteContentSize.Y + 48)
+                targetCol.CanvasSize = UDim2.new(0, 0, 0, targetCol.UIListLayout.AbsoluteContentSize.Y + 12)
+            end)
+
+            return AttachElementConstructors(Content)
+        end
+
+        return TabObj
+    end
+
+    -- ==========================================
+    -- СПЕЦИАЛЬНАЯ ВКЛАДКА ESP + 3D PREVIEW (Esp:TabESP)
+    -- ==========================================
+    function WindowObj:TabESP(opts)
+        local espTab = WindowObj:Tab({
+            Name = (opts and opts.Name) or "Visuals ESP",
+            Image = (opts and opts.Image) or "rbxassetid://6031075938"
+        })
+
+        local mainPage = espTab:Page({Name = "ESP Setup"})
+        local leftSec = mainPage:Section({Name = "ESP Settings", Side = "Left"})
+        local rightSec = mainPage:Section({Name = "3D Avatar Preview", Side = "Right"})
+
+        -- Настройки ESP слева (все привязаны к Library.Flags для JSON конфига!)
+        local tBox = leftSec:Toggle({Name = "Box ESP", Flag = "ESP_Box", Default = true})
+        tBox:Colorpicker({Flag = "ESP_BoxColor", Default = Color3.fromRGB(183, 131, 255)})
+
+        leftSec:Dropdown({Name = "Box Method", Flag = "ESP_BoxMethod", List = {"Box", "Corners"}, Default = "Box"})
+        leftSec:Toggle({Name = "Box Outline", Flag = "ESP_BoxOutline", Default = true})
+        leftSec:Toggle({Name = "Box Filled (Glow)", Flag = "ESP_BoxFilled", Default = true})
+
+        local tTracer = leftSec:Toggle({Name = "Tracer ESP", Flag = "ESP_Tracers", Default = true})
+        tTracer:Colorpicker({Flag = "ESP_TracerColor", Default = Color3.fromRGB(183, 131, 255)})
+        leftSec:Dropdown({Name = "Tracer Origin", Flag = "ESP_TracerOrigin", List = {"Mouse", "Top", "Bottom"}, Default = "Bottom"})
+
+        local tHealth = leftSec:Toggle({Name = "Health Bar", Flag = "ESP_HealthBar", Default = true})
+        tHealth:Colorpicker({Flag = "ESP_HealthColor", Default = Color3.fromRGB(0, 255, 106)})
+        leftSec:Toggle({Name = "Health Text", Flag = "ESP_HealthText", Default = true})
+
+        local tSkel = leftSec:Toggle({Name = "Skeleton ESP", Flag = "ESP_Skeleton", Default = true})
+        tSkel:Colorpicker({Flag = "ESP_SkeletonColor", Default = Color3.fromRGB(255, 255, 255)})
+
+        leftSec:Toggle({Name = "Team Check", Flag = "ESP_TeamCheck", Default = true})
+        leftSec:Toggle({Name = "Dead Check", Flag = "ESP_DeadCheck", Default = true})
+
+        -- Справа: 3D моделька вашего аватара в ViewportFrame + интерактивный ESP Preview
+        local PreviewHolder = Instance.new("Frame", rightSec:Label("").Parent)
+        PreviewHolder.Size = UDim2.new(1, 0, 0, 325)
+        PreviewHolder.BackgroundColor3 = Library.Theme.Background
+        Instance.new("UICorner", PreviewHolder).CornerRadius = UDim.new(0, 8)
+        local pvStroke = Instance.new("UIStroke", PreviewHolder)
+        pvStroke.Color = Library.Theme.Stroke
+
+        local Viewport = Instance.new("ViewportFrame", PreviewHolder)
+        Viewport.Size = UDim2.new(1, 0, 1, 0)
+        Viewport.BackgroundTransparency = 1
+
+        local Cam = Instance.new("Camera", Viewport)
+        Cam.CFrame = CFrame.new(Vector3.new(0, 2.5, 6.2), Vector3.new(0, 2.2, 0))
+        Viewport.CurrentCamera = Cam
+
+        -- Загружаем 3D модельку текущего игрока в ViewportFrame
+        task.spawn(function()
+            local charModel = Players:CreateHumanoidModelFromUserId(LocalPlayer.UserId)
+            charModel.Parent = Viewport
+            if charModel.PrimaryPart then
+                charModel:SetPrimaryPartCFrame(CFrame.new(0, 0, 0) * CFrame.Angles(0, math.rad(180), 0))
+            end
+        end)
+
+        -- Слой отрисовки элементов ESP поверх 3D модельки в превью
+        local Overlay = Instance.new("Frame", PreviewHolder)
+        Overlay.Size = UDim2.new(1, 0, 1, 0)
+        Overlay.BackgroundTransparency = 1
+
+        -- Box Filled с эффектом подсвечивания посередине
+        local BoxFill = Instance.new("Frame", Overlay)
+        BoxFill.Size = UDim2.new(0, 110, 0, 210)
+        BoxFill.AnchorPoint = Vector2.new(0.5, 0.5)
+        BoxFill.Position = UDim2.new(0.5, 0, 0.5, 0)
+        BoxFill.BackgroundColor3 = Color3.fromRGB(183, 131, 255)
+        BoxFill.BackgroundTransparency = 0.65
+        BoxFill.BorderSizePixel = 0
+
+        local FillGrad = Instance.new("UIGradient", BoxFill)
+        FillGrad.Transparency = NumberSequence.new({
+            NumberSequenceKeypoint.new(0, 0.85),
+            NumberSequenceKeypoint.new(0.5, 0.35),
+            NumberSequenceKeypoint.new(1, 0.85)
+        })
+
+        -- Обычный Box + Outline
+        local BoxOutline = Instance.new("UIStroke", BoxFill)
+        BoxOutline.Thickness = 2
+        BoxOutline.Color = Color3.fromRGB(183, 131, 255)
+
+        -- Corners (4 угла)
+        local CornersFolder = Instance.new("Folder", BoxFill)
+        local cornerLines = {}
+        local cornerConfigs = {
+            {UDim2.new(0,0,0,0), UDim2.new(0,22,0,2)}, {UDim2.new(0,0,0,0), UDim2.new(0,2,0,22)},
+            {UDim2.new(1,-22,0,0), UDim2.new(0,22,0,2)}, {UDim2.new(1,-2,0,0), UDim2.new(0,2,0,22)},
+            {UDim2.new(0,0,1,-2), UDim2.new(0,22,0,2)}, {UDim2.new(0,0,1,-22), UDim2.new(0,2,0,22)},
+            {UDim2.new(1,-22,1,-2), UDim2.new(0,22,0,2)}, {UDim2.new(1,-2,1,-22), UDim2.new(0,2,0,22)}
+        }
+        for _, cfg in ipairs(cornerConfigs) do
+            local line = Instance.new("Frame", CornersFolder)
+            line.Position = cfg[1]
+            line.Size = cfg[2]
+            line.BorderSizePixel = 0
+            line.BackgroundColor3 = Color3.fromRGB(183, 131, 255)
+            table.insert(cornerLines, line)
+        end
+
+        -- Health Bar + Health Text
+        local HpBg = Instance.new("Frame", Overlay)
+        HpBg.Size = UDim2.new(0, 4, 0, 210)
+        HpBg.Position = UDim2.new(0.5, -63, 0.5, -105)
+        HpBg.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+        HpBg.BorderSizePixel = 0
+
+        local HpFill = Instance.new("Frame", HpBg)
+        HpFill.Size = UDim2.new(1, 0, 0.85, 0)
+        HpFill.Position = UDim2.new(0, 0, 0.15, 0)
+        HpFill.BackgroundColor3 = Color3.fromRGB(0, 255, 106)
+        HpFill.BorderSizePixel = 0
+
+        local HpText = Instance.new("TextLabel", Overlay)
+        HpText.Size = UDim2.new(0, 40, 0, 14)
+        HpText.Position = UDim2.new(0.5, -95, 0.5, -80)
+        HpText.BackgroundTransparency = 1
+        HpText.Font = Library.Font
+        HpText.TextSize = 11
+        HpText.TextColor3 = Color3.fromRGB(0, 255, 106)
+        HpText.Text = "85 HP"
+
+        -- Tracer Line в превью
+        local TracerLine = Instance.new("Frame", Overlay)
+        TracerLine.AnchorPoint = Vector2.new(0.5, 0.5)
+        TracerLine.BackgroundColor3 = Color3.fromRGB(183, 131, 255)
+        TracerLine.BorderSizePixel = 0
+
+        -- Skeleton ESP в превью (линии позвоночника, рук и ног)
+        local SkelFolder = Instance.new("Folder", Overlay)
+        local skelParts = {
+            {UDim2.new(0.5, -1, 0.5, -65), UDim2.new(0, 2, 0, 75)},   -- Позвоночник
+            {UDim2.new(0.5, -28, 0.5, -52), UDim2.new(0, 56, 0, 2)},  -- Плечи
+            {UDim2.new(0.5, -28, 0.5, -52), UDim2.new(0, 2, 0, 55)},  -- Левая рука
+            {UDim2.new(0.5, 26, 0.5, -52), UDim2.new(0, 2, 0, 55)},   -- Правая рука
+            {UDim2.new(0.5, -16, 0.5, 10), UDim2.new(0, 32, 0, 2)},   -- Таз
+            {UDim2.new(0.5, -16, 0.5, 10), UDim2.new(0, 2, 0, 75)},   -- Левая нога
+            {UDim2.new(0.5, 14, 0.5, 10), UDim2.new(0, 2, 0, 75)}     -- Правая нога
+        }
+        local skelLines = {}
+        for _, sp in ipairs(skelParts) do
+            local sl = Instance.new("Frame", SkelFolder)
+            sl.Position = sp[1]
+            sl.Size = sp[2]
+            sl.BorderSizePixel = 0
+            table.insert(skelLines, sl)
+        end
+
+        -- Живое обновление ESP Preview каждый кадр
+        RunService.RenderStepped:Connect(function()
+            if not Overlay or not Overlay.Parent then return end
+
+            local boxOn = Library.Flags["ESP_Box"]
+            local boxMethod = Library.Flags["ESP_BoxMethod"]
+            local boxCol = Library.Flags["ESP_BoxColor"] or Color3.fromRGB(183, 131, 255)
+            local boxFillOn = Library.Flags["ESP_BoxFilled"]
+
+            BoxFill.Visible = boxOn or boxFillOn
+            BoxFill.BackgroundTransparency = boxFillOn and 0.45 or 1
+            BoxFill.BackgroundColor3 = boxCol
+
+            BoxOutline.Enabled = (boxOn and boxMethod == "Box")
+            BoxOutline.Color = boxCol
+
+            for _, cl in ipairs(cornerLines) do
+                cl.Visible = (boxOn and boxMethod == "Corners")
+                cl.BackgroundColor3 = boxCol
+            end
+
+            HpBg.Visible = Library.Flags["ESP_HealthBar"]
+            HpFill.BackgroundColor3 = Library.Flags["ESP_HealthColor"] or Color3.fromRGB(0, 255, 106)
+            HpText.Visible = Library.Flags["ESP_HealthText"]
+            HpText.TextColor3 = Library.Flags["ESP_HealthColor"] or Color3.fromRGB(0, 255, 106)
+
+            for _, sl in ipairs(skelLines) do
+                sl.Visible = Library.Flags["ESP_Skeleton"]
+                sl.BackgroundColor3 = Library.Flags["ESP_SkeletonColor"] or Color3.new(1, 1, 1)
+            end
+
+            local tracerOn = Library.Flags["ESP_Tracers"]
+            TracerLine.Visible = tracerOn
+            if tracerOn then
+                TracerLine.BackgroundColor3 = Library.Flags["ESP_TracerColor"] or Color3.fromRGB(183, 131, 255)
+                local origin = Library.Flags["ESP_TracerOrigin"]
+                local pStart = Vector2.new(Overlay.AbsoluteSize.X / 2, Overlay.AbsoluteSize.Y)
+                local pEnd = Vector2.new(Overlay.AbsoluteSize.X / 2, Overlay.AbsoluteSize.Y / 2 + 105)
+
+                if origin == "Top" then
+                    pStart = Vector2.new(Overlay.AbsoluteSize.X / 2, 0)
+                    pEnd = Vector2.new(Overlay.AbsoluteSize.X / 2, Overlay.AbsoluteSize.Y / 2 - 105)
+                elseif origin == "Mouse" then
+                    pStart = Vector2.new(
+                        math.clamp(Mouse.X - Overlay.AbsolutePosition.X, 0, Overlay.AbsoluteSize.X),
+                        math.clamp(Mouse.Y - Overlay.AbsolutePosition.Y, 0, Overlay.AbsoluteSize.Y)
+                    )
+                end
+
+                local dist = (pEnd - pStart).Magnitude
+                local mid = (pStart + pEnd) / 2
+                TracerLine.Size = UDim2.new(0, dist, 0, 2)
+                TracerLine.Position = UDim2.new(0, mid.X, 0, mid.Y)
+                TracerLine.Rotation = math.deg(math.atan2(pEnd.Y - pStart.Y, pEnd.X - pStart.X))
+            end
+        end)
+
+        return espTab
+    end
+
+    -- ==========================================
+    -- ВКЛАДКА КОНФИГОВ, ТЕМЫ И КЕЙБИНДОВ (Addconftab)
+    -- ==========================================
+    function WindowObj:Addconftab(opts)
+        local confTab = WindowObj:Tab({
+            Name = (opts and opts.Name) or "Configs & Theme",
+            Image = (opts and opts.Image) or "rbxassetid://6031075938"
+        })
+
+        local page = confTab:Page({Name = "Settings"})
+        local cfgSec = page:Section({Name = "JSON Config System", Side = "Left"})
+        local themeSec = page:Section({Name = "UI Colors & Theme", Side = "Right"})
+        local bindSec = page:Section({Name = "Active Keybinds", Side = "Right"})
+
+        if makefolder and isfolder and not isfolder(Library.ConfigFolder) then
+            makefolder(Library.ConfigFolder)
+        end
+
+        local cfgName = "default"
+        cfgSec:Textbox({
+            Name = "Config Name",
+            Flag = "_ConfigName",
+            Default = "default",
+            Callback = function(v) cfgName = v end
+        })
+
+        -- Сохранение всех флагов в JSON файл (например: {"Test": true})
+        cfgSec:Button({
+            Name = "Save Config (JSON)",
+            Callback = function()
+                local exportData = {}
+                for k, v in pairs(Library.Flags) do
+                    if k ~= "_ConfigName" then
+                        if typeof(v) == "Color3" then
+                            exportData[k] = {__type = "Color3", hex = ColorToHex(v)}
+                        elseif typeof(v) == "EnumItem" then
+                            exportData[k] = {__type = "KeyCode", name = v.Name}
+                        else
+                            exportData[k] = v
+                        end
+                    end
+                end
+                local jsonStr = HttpService:JSONEncode(exportData)
+                if writefile then
+                    writefile(Library.ConfigFolder .. "/" .. cfgName .. ".json", jsonStr)
+                end
+                Library:Notify({Title = "Config Saved", Text = "Saved " .. cfgName .. ".json!", Duration = 3})
+            end
+        })
+
+        -- Загрузка JSON файла и автоматическое включение тогглов/слайдеров/цветов в UI
+        cfgSec:Button({
+            Name = "Load Config (JSON)",
+            Callback = function()
+                local path = Library.ConfigFolder .. "/" .. cfgName .. ".json"
+                if readfile and isfile and isfile(path) then
+                    local raw = readfile(path)
+                    local decoded = HttpService:JSONDecode(raw)
+                    for k, v in pairs(decoded) do
+                        local finalVal = v
+                        if type(v) == "table" and v.__type == "Color3" then
+                            finalVal = HexToColor(v.hex)
+                        elseif type(v) == "table" and v.__type == "KeyCode" then
+                            finalVal = Enum.KeyCode[v.name] or Enum.KeyCode.Unknown
+                        end
+                        Library.Flags[k] = finalVal
+                        if Library.FlagCallbacks[k] then
+                            Library.FlagCallbacks[k](finalVal)
+                        end
+                    end
+                    Library:Notify({Title = "Config Loaded", Text = "Loaded " .. cfgName .. ".json!", Duration = 3})
+                else
+                    Library:Notify({Title = "Error", Text = "Config file not found!", Duration = 3})
+                end
+            end
+        })
+
+        -- Кастомизация цветов UI (Background, Accent, Text)
+        local tAccent = themeSec:Toggle({Name = "Custom Accent", Default = true})
+        tAccent:Colorpicker({
+            Default = Library.Theme.Accent,
+            Callback = function(col)
+                Library.Theme.Accent = col
+                CenterGlow.ImageColor3 = col
+            end
+        })
+
+        local tBg = themeSec:Toggle({Name = "Custom Background", Default = true})
+        tBg:Colorpicker({
+            Default = Library.Theme.Background,
+            Callback = function(col)
+                Library.Theme.Background = col
+                MainFrame.BackgroundColor3 = col
+            end
+        })
+
+        local tText = themeSec:Toggle({Name = "Custom Text Color", Default = true})
+        tText:Colorpicker({
+            Default = Library.Theme.Text,
+            Callback = function(col)
+                Library.Theme.Text = col
+            end
+        })
+
+        -- Список активных кейбиндов
+        local bindsLbl = bindSec:Label("All keybinds update automatically.")
+        task.spawn(function()
+            while MainFrame and MainFrame.Parent do
+                local lines = {}
+                for bName, data in pairs(Library.Keybinds) do
+                    local keyObj = Library.Flags[data.Flag]
+                    local state = Library.Flags[data.ToggleFlag] and "ON" or "OFF"
+                    if keyObj and keyObj ~= Enum.KeyCode.Unknown then
+                        table.insert(lines, bName .. " [" .. keyObj.Name .. "] : " .. state)
+                    end
+                end
+                bindsLbl:SetText(#lines > 0 and table.concat(lines, "\n") or "No active keybinds bound.")
+                task.wait(0.5)
+            end
+        end)
+
+        return confTab
+    end
+
+    return WindowObj
+end
+
+-- Возвращаем удобные контроллеры для синтаксиса Create:Window, Add:Slider, add:keysystem, Esp:TabESP
+return {
+    Library = Library,
+    Create = CreateController,
+    Add = AddController,
+    add = AddController,
+    Esp = WindowObj
+}
