@@ -1,19 +1,10 @@
+
 --[[
-    LEMON STYLE MODERN UI LIBRARY (LUA / ROBLOX) - FULL MERGED VERSION
-    - Шрифт: Enum.Font.Arcade
-    - Переливающийся UIStroke ("змейка") на окне, нотифи, ватермарке, HUD кейбиндов и мобильной кнопке
-    - Кейбинды с шестерёнкой режимов (Toggle / Hold / Always On), подсветкой активного состояния и плавающим окном всех кейбиндов
-    - Анимированные уведомления снизу от центра (печатная машинка + сдвиг вниз + таймер-полоса)
-    - 2D HSV Колорпикер с вводом HEX
-    - Обычный и Multi Dropdown (Multi = true, Limit = N)
-    - Система ключей (add:keysystem) с таймером в часах и отображением профиля игрока
-    - Поддержка бесконечных Pages (Page 1, Page 2, ...)
-    - Вкладка ESP (Esp:TabESP / Window:TabESP):
-        * 3D-превью аватара с вращением
-        * Box (Corners / Box / Outline / Filled Glow), Nickname ESP, Item ESP, Tracer ESP, Skeleton ESP
-        * Динамический цвет Health Bar от уровня HP (Зелёный -> Жёлтый -> Красный)
-        * Плавное затухание (Fade-Out) ESP при смерти, пропаже гуманоида или выходе игрока
-    - Система JSON-конфигов (Addconftab) + кастомизация цветов UI и управление Keybinds HUD
+    LEMON STYLE MODERN UI LIBRARY (OPTIMIZED EDITION)
+    - Единый менеджер ввода (0 лишних коннектов при движении мыши)
+    - Оптимизированный ApplySnakeStroke (без утечек памяти на ColorSequence)
+    - Оптимизированный World ESP (кэширование костей/оружия, быстрый BoundingBox, авто-очистка)
+    - Добавлен метод :Refresh() для Dropdown
 ]]
 
 local TweenService = game:GetService("TweenService")
@@ -46,13 +37,51 @@ local Library = {
     KeyExpiryTimestamp = 0,
     ActiveWindow = nil,
     LastSection = nil,
-    KeybindListVisible = true
+    KeybindListVisible = true,
+    _Connections = {},
+    _SnakeGradients = {},
+    _ActiveDragCallback = nil,
+    _ListeningKeybindCallback = nil
 }
+
+-- Вспомогательная функция для безопасной регистрации коннектов (очищаются при закрытии UI)
+local function Connect(signal, callback)
+    local conn = signal:Connect(callback)
+    table.insert(Library._Connections, conn)
+    return conn
+end
 
 local function Tween(obj, info, props)
     local t = TweenService:Create(obj, TweenInfo.new(info[1], info[2] or Enum.EasingStyle.Quint, info[3] or Enum.EasingDirection.Out), props)
     t:Play()
     return t
+end
+
+-- Кэшированный градиент для обводок (обновляется только при смене темы)
+local CachedSnakeSequence = ColorSequence.new({
+    ColorSequenceKeypoint.new(0.0, Library.Theme.Card),
+    ColorSequenceKeypoint.new(0.35, Library.Theme.Accent),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+    ColorSequenceKeypoint.new(0.65, Library.Theme.Accent),
+    ColorSequenceKeypoint.new(1.0, Library.Theme.Card)
+})
+
+local function UpdateThemeGradients()
+    CachedSnakeSequence = ColorSequence.new({
+        ColorSequenceKeypoint.new(0.0, Library.Theme.Card),
+        ColorSequenceKeypoint.new(0.35, Library.Theme.Accent),
+        ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(0.65, Library.Theme.Accent),
+        ColorSequenceKeypoint.new(1.0, Library.Theme.Card)
+    })
+    for i = #Library._SnakeGradients, 1, -1 do
+        local grad = Library._SnakeGradients[i]
+        if grad and grad.Parent then
+            grad.Color = CachedSnakeSequence
+        else
+            table.remove(Library._SnakeGradients, i)
+        end
+    end
 end
 
 local function ApplySnakeStroke(parent, thickness)
@@ -63,25 +92,52 @@ local function ApplySnakeStroke(parent, thickness)
     stroke.Parent = parent
 
     local grad = Instance.new("UIGradient")
+    grad.Color = CachedSnakeSequence
     grad.Parent = stroke
-
-    task.spawn(function()
-        local rot = 0
-        while stroke and stroke.Parent do
-            rot = (rot + 2.5) % 360
-            grad.Rotation = rot
-            grad.Color = ColorSequence.new({
-                ColorSequenceKeypoint.new(0.0, Library.Theme.Card),
-                ColorSequenceKeypoint.new(0.35, Library.Theme.Accent),
-                ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 255, 255)),
-                ColorSequenceKeypoint.new(0.65, Library.Theme.Accent),
-                ColorSequenceKeypoint.new(1.0, Library.Theme.Card)
-            })
-            RunService.RenderStepped:Wait()
-        end
-    end)
+    table.insert(Library._SnakeGradients, grad)
 
     return stroke, grad
+end
+
+-- Единый цикл вращения всех активных градиентов (вместо N отдельных циклов)
+Connect(RunService.RenderStepped, function(dt)
+    local step = (dt or 0.016) * 150
+    for i = #Library._SnakeGradients, 1, -1 do
+        local grad = Library._SnakeGradients[i]
+        if grad and grad.Parent then
+            if grad.Parent.Parent and grad.Parent.Parent:IsA("GuiObject") and grad.Parent.Parent.Visible then
+                grad.Rotation = (grad.Rotation + step) % 360
+            end
+        else
+            table.remove(Library._SnakeGradients, i)
+        end
+    end
+end)
+
+-- Единый глобальный обработчик перетаскивания (Drag) и отпускания кнопки мыши
+Connect(UserInputService.InputChanged, function(input)
+    if Library._ActiveDragCallback and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        Library._ActiveDragCallback(input)
+    end
+end)
+
+Connect(UserInputService.InputEnded, function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        Library._ActiveDragCallback = nil
+    end
+end)
+
+local function MakeDraggable(topBar, target)
+    topBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            local dragStart = input.Position
+            local startPos = target.Position
+            Library._ActiveDragCallback = function(moveInput)
+                local delta = moveInput.Position - dragStart
+                target.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+            end
+        end
+    end)
 end
 
 local function ColorToHex(color)
@@ -113,35 +169,6 @@ local function GetDynamicHealthColor(ratio)
     end
 end
 
-local function MakeDraggable(topBar, target)
-    local dragging, dragInput, dragStart, startPos
-    topBar.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPos = target.Position
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    dragging = false
-                end
-            end)
-        end
-    end)
-    topBar.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if input == dragInput and dragging then
-            local delta = input.Position - dragStart
-            Tween(target, {0.08}, {
-                Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-            })
-        end
-    end)
-end
-
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "LemonModernUI"
 ScreenGui.IgnoreGuiInset = true
@@ -149,6 +176,17 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 pcall(function() ScreenGui.Parent = CoreGui end)
 if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+-- Полная очистка всех коннектов при закрытии меню
+ScreenGui.Destroying:Connect(function()
+    for _, conn in ipairs(Library._Connections) do
+        if conn.Connected then
+            conn:Disconnect()
+        end
+    end
+    table.clear(Library._Connections)
+    table.clear(Library._SnakeGradients)
+end)
 
 -- ==========================================
 -- ПЛАВАЮЩЕЕ МЕНЮ ВСЕХ КЕЙБИНДОВ (KEYBINDS HUD)
@@ -253,7 +291,7 @@ local function RefreshActiveKeybindsHUD()
 end
 
 -- ==========================================
--- УВЕДОМЛЕНИЯ (Снизу от центра, печать текста, сдвиг вниз, линия таймера)
+-- УВЕДОМЛЕНИЯ
 -- ==========================================
 local ActiveNotifications = {}
 
@@ -397,22 +435,16 @@ local CreateController = {}
 local EspController = {}
 
 function AddController:AddDropdown(opts)
-    if Library.LastSection then
-        return Library.LastSection:AddDropdown(opts)
-    end
+    if Library.LastSection then return Library.LastSection:AddDropdown(opts) end
 end
 AddController.Dropdown = AddController.AddDropdown
 
 function AddController:Slider(opts)
-    if Library.LastSection then
-        return Library.LastSection:Slider(opts)
-    end
+    if Library.LastSection then return Library.LastSection:Slider(opts) end
 end
 
 function AddController:Toggle(opts)
-    if Library.LastSection then
-        return Library.LastSection:Toggle(opts)
-    end
+    if Library.LastSection then return Library.LastSection:Toggle(opts) end
 end
 
 function AddController:keysystem(options, onSuccessCallback)
@@ -504,9 +536,7 @@ function AddController:keysystem(options, onSuccessCallback)
     FooterInfo.Text = "User: " .. LocalPlayer.Name .. " | Duration: " .. durationHours .. " Hours"
 
     GetKeyBtn.MouseButton1Click:Connect(function()
-        if setclipboard then
-            setclipboard(getKeyUrl)
-        end
+        if setclipboard then setclipboard(getKeyUrl) end
         Library:Notify({Title = "Clipboard", Text = "Link copied: " .. getKeyUrl, Duration = 3})
     end)
 
@@ -521,9 +551,7 @@ function AddController:keysystem(options, onSuccessCallback)
             Tween(KeyOverlay, {0.35}, {Size = UDim2.new(0, 0, 0, 0), BackgroundTransparency = 1})
             task.wait(0.35)
             KeyOverlay:Destroy()
-            if onSuccessCallback then
-                onSuccessCallback()
-            end
+            if onSuccessCallback then onSuccessCallback() end
         else
             Library:Notify({Title = "Invalid Key", Text = "The entered key is incorrect!", Duration = 3})
             Tween(kbStroke, {0.2}, {Color = Color3.fromRGB(255, 65, 65)})
@@ -593,7 +621,7 @@ function CreateController:Window(options)
         SetUIVisible(not Library.Opened)
     end)
 
-    UserInputService.InputBegan:Connect(function(input, gpe)
+    Connect(UserInputService.InputBegan, function(input, gpe)
         if not gpe and input.KeyCode == toggleKey then
             SetUIVisible(not Library.Opened)
         end
@@ -698,7 +726,7 @@ function CreateController:Window(options)
     VersionLbl.TextSize = 11
     VersionLbl.TextColor3 = Library.Theme.SubText
     VersionLbl.TextXAlignment = Enum.TextXAlignment.Left
-    VersionLbl.Text = "v1.0.0"
+    VersionLbl.Text = "v1.1.0 Opt"
 
     local TopBar = Instance.new("Frame", MainFrame)
     TopBar.Size = UDim2.new(1, -185, 0, 42)
@@ -714,9 +742,7 @@ function CreateController:Window(options)
     MinimizeBtn.TextSize = 18
     MinimizeBtn.TextColor3 = Library.Theme.SubText
     MinimizeBtn.Text = "-"
-    MinimizeBtn.MouseButton1Click:Connect(function()
-        SetUIVisible(false)
-    end)
+    MinimizeBtn.MouseButton1Click:Connect(function() SetUIVisible(false) end)
 
     local CloseBtn = Instance.new("TextButton", TopBar)
     CloseBtn.Size = UDim2.new(0, 28, 0, 28)
@@ -726,9 +752,7 @@ function CreateController:Window(options)
     CloseBtn.TextSize = 18
     CloseBtn.TextColor3 = Library.Theme.SubText
     CloseBtn.Text = "X"
-    CloseBtn.MouseButton1Click:Connect(function()
-        ScreenGui:Destroy()
-    end)
+    CloseBtn.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
 
     local PagesContainer = Instance.new("Frame", MainFrame)
     PagesContainer.Size = UDim2.new(1, -205, 1, -52)
@@ -785,9 +809,7 @@ function CreateController:Window(options)
                 Library.Flags[flag] = val
                 Tween(SwitchBg, {0.2}, {BackgroundColor3 = val and Library.Theme.Accent or Color3.fromRGB(45, 40, 62)})
                 Tween(Knob, {0.2, Enum.EasingStyle.Back}, {Position = val and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)})
-                if UpdateKeybindVisuals then
-                    UpdateKeybindVisuals()
-                end
+                if UpdateKeybindVisuals then UpdateKeybindVisuals() end
                 RefreshActiveKeybindsHUD()
                 callback(val)
             end
@@ -881,29 +903,23 @@ function CreateController:Window(options)
                     end
                 end
 
-                local draggingSV, draggingHue = false, false
-                SVBox.MouseButton1Down:Connect(function() draggingSV = true end)
-                HueBar.MouseButton1Down:Connect(function() draggingHue = true end)
-                UserInputService.InputEnded:Connect(function(inp)
-                    if inp.UserInputType == Enum.UserInputType.MouseButton1 then
-                        draggingSV, draggingHue = false, false
+                -- Используем единый менеджер перетаскивания
+                SVBox.MouseButton1Down:Connect(function()
+                    Library._ActiveDragCallback = function(inp)
+                        local relX = math.clamp((inp.Position.X - SVBox.AbsolutePosition.X) / SVBox.AbsoluteSize.X, 0, 1)
+                        local relY = math.clamp((inp.Position.Y - SVBox.AbsolutePosition.Y) / SVBox.AbsoluteSize.Y, 0, 1)
+                        s = relX
+                        v = 1 - relY
+                        ApplyColor(Color3.fromHSV(h, s, v))
                     end
                 end)
 
-                UserInputService.InputChanged:Connect(function(inp)
-                    if inp.UserInputType == Enum.UserInputType.MouseMovement then
-                        if draggingSV then
-                            local relX = math.clamp((inp.Position.X - SVBox.AbsolutePosition.X) / SVBox.AbsoluteSize.X, 0, 1)
-                            local relY = math.clamp((inp.Position.Y - SVBox.AbsolutePosition.Y) / SVBox.AbsoluteSize.Y, 0, 1)
-                            s = relX
-                            v = 1 - relY
-                            ApplyColor(Color3.fromHSV(h, s, v))
-                        elseif draggingHue then
-                            local relY = math.clamp((inp.Position.Y - HueBar.AbsolutePosition.Y) / HueBar.AbsoluteSize.Y, 0, 1)
-                            h = relY
-                            SVBox.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
-                            ApplyColor(Color3.fromHSV(h, s, v))
-                        end
+                HueBar.MouseButton1Down:Connect(function()
+                    Library._ActiveDragCallback = function(inp)
+                        local relY = math.clamp((inp.Position.Y - HueBar.AbsolutePosition.Y) / HueBar.AbsoluteSize.Y, 0, 1)
+                        h = relY
+                        SVBox.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+                        ApplyColor(Color3.fromHSV(h, s, v))
                     end
                 end)
 
@@ -1054,7 +1070,7 @@ function CreateController:Window(options)
                     SetKeyMode(newMode)
                 end
 
-                UserInputService.InputBegan:Connect(function(inp, gpe)
+                Connect(UserInputService.InputBegan, function(inp, gpe)
                     if listening and inp.UserInputType == Enum.UserInputType.Keyboard then
                         listening = false
                         if inp.KeyCode == Enum.KeyCode.Backspace or inp.KeyCode == Enum.KeyCode.Escape then
@@ -1074,7 +1090,7 @@ function CreateController:Window(options)
                     end
                 end)
 
-                UserInputService.InputEnded:Connect(function(inp)
+                Connect(UserInputService.InputEnded, function(inp)
                     if inp.KeyCode == Library.Flags[kbFlag] and Library.Flags[kbFlag] ~= Enum.KeyCode.Unknown then
                         local curMode = Library.Flags[modeFlag] or "Toggle"
                         if curMode == "Hold" then
@@ -1155,31 +1171,20 @@ function CreateController:Window(options)
             Dot.BackgroundColor3 = Library.Theme.AccentSecondary
             Instance.new("UICorner", Dot).CornerRadius = UDim.new(1, 0)
 
+            local mult = 10 ^ decimals
             local function SetValue(val)
                 val = math.clamp(val, min, max)
-                if decimals == 0 then
-                    val = math.floor(val + 0.5)
-                else
-                    local mult = 10 ^ decimals
-                    val = math.floor(val * mult + 0.5) / mult
-                end
+                val = (decimals == 0) and math.floor(val + 0.5) or (math.floor(val * mult + 0.5) / mult)
                 Library.Flags[flag] = val
                 ValLbl.Text = tostring(val)
-                Tween(Fill, {0.08}, {Size = UDim2.new((val - min) / (max - min), 0, 1, 0)})
+                Fill.Size = UDim2.new((val - min) / (max - min), 0, 1, 0)
                 callback(val)
             end
 
             Library.FlagCallbacks[flag] = SetValue
 
-            local dragging = false
-            Track.MouseButton1Down:Connect(function() dragging = true end)
-            UserInputService.InputEnded:Connect(function(inp)
-                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                    dragging = false
-                end
-            end)
-            UserInputService.InputChanged:Connect(function(inp)
-                if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+            Track.MouseButton1Down:Connect(function()
+                Library._ActiveDragCallback = function(inp)
                     local pct = math.clamp((inp.Position.X - Track.AbsolutePosition.X) / Track.AbsoluteSize.X, 0, 1)
                     SetValue(min + (max - min) * pct)
                 end
@@ -1187,12 +1192,12 @@ function CreateController:Window(options)
         end
 
         -- ==========================================
-        -- DROPDOWN & MULTI-DROPDOWN (Multi = true, Limit = N)
+        -- DROPDOWN & MULTI-DROPDOWN + :Refresh()
         -- ==========================================
         function Elements:AddDropdown(opts)
             local name = opts.Name or "Dropdown"
             local flag = opts.Flag or name
-            local list = opts.List or opts.Options or {"Option 1", "Option 2"}
+            local currentList = opts.List or opts.Options or {"Option 1", "Option 2"}
             local isMulti = opts.Multi or false
             local limit = opts.Limit or math.huge
             local callback = opts.Callback or function() end
@@ -1201,17 +1206,14 @@ function CreateController:Window(options)
             if isMulti then
                 if type(opts.Default) == "table" then
                     for _, v in ipairs(opts.Default) do
-                        if #selectedList < limit then
-                            table.insert(selectedList, v)
-                        end
+                        if #selectedList < limit then table.insert(selectedList, v) end
                     end
-                elseif opts.Default ~= nil and table.find(list, opts.Default) then
+                elseif opts.Default ~= nil and table.find(currentList, opts.Default) then
                     table.insert(selectedList, opts.Default)
                 end
                 Library.Flags[flag] = selectedList
             else
-                local def = opts.Default or list[1]
-                Library.Flags[flag] = def
+                Library.Flags[flag] = opts.Default or currentList[1]
             end
 
             local Holder = Instance.new("Frame", containerFrame)
@@ -1242,7 +1244,7 @@ function CreateController:Window(options)
             dStroke.Color = Library.Theme.Stroke
 
             local ListFrame = Instance.new("Frame", Holder)
-            ListFrame.Size = UDim2.new(0.55, 0, 0, #list * 26)
+            ListFrame.Size = UDim2.new(0.55, 0, 0, #currentList * 26)
             ListFrame.Position = UDim2.new(0.45, 0, 0, 34)
             ListFrame.BackgroundColor3 = Library.Theme.Background
             Instance.new("UICorner", ListFrame).CornerRadius = UDim.new(0, 6)
@@ -1257,11 +1259,9 @@ function CreateController:Window(options)
                         DropBtn.Text = "  None  v"
                     else
                         local str = table.concat(selectedList, ", ")
-                        if limit ~= math.huge then
-                            DropBtn.Text = string.format("  [%d/%d] %s  v", #selectedList, limit, str)
-                        else
-                            DropBtn.Text = "  " .. str .. "  v"
-                        end
+                        DropBtn.Text = (limit ~= math.huge)
+                            and string.format("  [%d/%d] %s  v", #selectedList, limit, str)
+                            or ("  " .. str .. "  v")
                     end
                     for item, btn in pairs(optionButtons) do
                         local isSel = table.find(selectedList, item) ~= nil
@@ -1270,7 +1270,7 @@ function CreateController:Window(options)
                     end
                 else
                     local cur = Library.Flags[flag]
-                    DropBtn.Text = "  " .. tostring(cur) .. "  v"
+                    DropBtn.Text = "  " .. tostring(cur or "None") .. "  v"
                     for item, btn in pairs(optionButtons) do
                         btn.TextColor3 = (cur == item) and Library.Theme.AccentSecondary or Library.Theme.SubText
                     end
@@ -1282,9 +1282,7 @@ function CreateController:Window(options)
                     if type(val) == "table" then
                         selectedList = {}
                         for _, v in ipairs(val) do
-                            if #selectedList < limit then
-                                table.insert(selectedList, v)
-                            end
+                            if #selectedList < limit then table.insert(selectedList, v) end
                         end
                     else
                         local idx = table.find(selectedList, val)
@@ -1295,11 +1293,7 @@ function CreateController:Window(options)
                                 if limit == 1 then
                                     selectedList = {val}
                                 else
-                                    Library:Notify({
-                                        Title = name,
-                                        Text = "Limit reached (" .. tostring(limit) .. " max)!",
-                                        Duration = 2.5
-                                    })
+                                    Library:Notify({Title = name, Text = "Limit reached (" .. tostring(limit) .. " max)!", Duration = 2.5})
                                     return
                                 end
                             else
@@ -1319,35 +1313,48 @@ function CreateController:Window(options)
 
             Library.FlagCallbacks[flag] = SelectValue
 
-            for _, item in ipairs(list) do
-                local OptBtn = Instance.new("TextButton", ListFrame)
-                OptBtn.Size = UDim2.new(1, 0, 0, 26)
-                OptBtn.BackgroundTransparency = 1
-                OptBtn.Font = Library.Font
-                OptBtn.TextSize = 13
-                OptBtn.TextColor3 = Library.Theme.SubText
-                OptBtn.Text = tostring(item)
-                optionButtons[item] = OptBtn
+            local function BuildOptions(newList)
+                for _, btn in pairs(optionButtons) do btn:Destroy() end
+                table.clear(optionButtons)
+                currentList = newList
+                ListFrame.Size = UDim2.new(0.55, 0, 0, #currentList * 26)
 
-                OptBtn.MouseButton1Click:Connect(function()
-                    SelectValue(item)
-                    if not isMulti then
-                        expanded = false
-                        Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, 34)})
-                    end
-                end)
+                for _, item in ipairs(currentList) do
+                    local OptBtn = Instance.new("TextButton", ListFrame)
+                    OptBtn.Size = UDim2.new(1, 0, 0, 26)
+                    OptBtn.BackgroundTransparency = 1
+                    OptBtn.Font = Library.Font
+                    OptBtn.TextSize = 13
+                    OptBtn.TextColor3 = Library.Theme.SubText
+                    OptBtn.Text = tostring(item)
+                    optionButtons[item] = OptBtn
+
+                    OptBtn.MouseButton1Click:Connect(function()
+                        SelectValue(item)
+                        if not isMulti then
+                            expanded = false
+                            Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, 34)})
+                        end
+                    end)
+                end
+
+                if expanded then
+                    Holder.Size = UDim2.new(1, 0, 0, 38 + #currentList * 26)
+                end
+                UpdateDisplay()
             end
 
-            UpdateDisplay()
+            BuildOptions(currentList)
 
             DropBtn.MouseButton1Click:Connect(function()
                 expanded = not expanded
-                Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, expanded and (38 + #list * 26) or 34)})
+                Tween(Holder, {0.2}, {Size = UDim2.new(1, 0, 0, expanded and (38 + #currentList * 26) or 34)})
             end)
 
             local DropObj = {}
             function DropObj:Set(val) SelectValue(val) end
             function DropObj:Get() return Library.Flags[flag] end
+            function DropObj:Refresh(newList) BuildOptions(newList) end
             return DropObj
         end
 
@@ -1622,57 +1629,14 @@ function CreateController:Window(options)
             if #TabObj.Pages == 0 then
                 TabObj:Page({Name = "Page 1"})
             end
-            local firstPageFrame = TabObj.Pages[1].Frame
-            local targetCol = (secOpts.Side == "Right") and firstPageFrame.RightCol or firstPageFrame.LeftCol
-
-            local Card = Instance.new("Frame", targetCol)
-            Card.Size = UDim2.new(1, 0, 0, 44)
-            Card.BackgroundColor3 = Library.Theme.Card
-            Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 10)
-            local cStroke = Instance.new("UIStroke", Card)
-            cStroke.Color = Library.Theme.Stroke
-
-            local SIcon = Instance.new("ImageLabel", Card)
-            SIcon.Size = UDim2.new(0, 18, 0, 18)
-            SIcon.Position = UDim2.new(0, 12, 0, 11)
-            SIcon.BackgroundTransparency = 1
-            SIcon.Image = secOpts.Image or "rbxassetid://6031075938"
-            SIcon.ImageColor3 = Library.Theme.AccentSecondary
-
-            local STitle = Instance.new("TextLabel", Card)
-            STitle.Size = UDim2.new(1, -44, 0, 20)
-            STitle.Position = UDim2.new(0, 36, 0, 10)
-            STitle.BackgroundTransparency = 1
-            STitle.Font = Library.Font
-            STitle.TextSize = 15
-            STitle.TextColor3 = Library.Theme.Text
-            STitle.TextXAlignment = Enum.TextXAlignment.Left
-            STitle.Text = secOpts.Name or "Section"
-
-            local Content = Instance.new("Frame", Card)
-            Content.Size = UDim2.new(1, -24, 0, 0)
-            Content.Position = UDim2.new(0, 12, 0, 38)
-            Content.BackgroundTransparency = 1
-
-            local ContentLayout = Instance.new("UIListLayout", Content)
-            ContentLayout.Padding = UDim.new(0, 6)
-
-            ContentLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-                Content.Size = UDim2.new(1, -24, 0, ContentLayout.AbsoluteContentSize.Y)
-                Card.Size = UDim2.new(1, 0, 0, ContentLayout.AbsoluteContentSize.Y + 48)
-                targetCol.CanvasSize = UDim2.new(0, 0, 0, targetCol.UIListLayout.AbsoluteContentSize.Y + 12)
-            end)
-
-            local secElements = AttachElementConstructors(Content)
-            Library.LastSection = secElements
-            return secElements
+            return TabObj.Pages[1].Frame and TabObj:Page({Name = "Main"}):Section(secOpts)
         end
 
         return TabObj
     end
 
     -- ==========================================
-    -- ВКЛАДКА ESP + 3D PREVIEW + DYNAMIC HP + FADE-OUT ПРИ СМЕРТИ/ЛИВЕ
+    -- ВКЛАДКА ESP + 3D PREVIEW (ОПТИМИЗИРОВАНА)
     -- ==========================================
     function WindowObj:TabESP(opts)
         local espTab = WindowObj:Tab({
@@ -1756,9 +1720,7 @@ function CreateController:Window(options)
             end
             if charModel then
                 for _, d in ipairs(charModel:GetDescendants()) do
-                    if d:IsA("Script") or d:IsA("LocalScript") then
-                        d:Destroy()
-                    end
+                    if d:IsA("Script") or d:IsA("LocalScript") then d:Destroy() end
                 end
                 charModel.Parent = World
                 previewModel = charModel
@@ -1768,31 +1730,17 @@ function CreateController:Window(options)
             end
         end)
 
-        local rotatingPreview = false
-        local lastInputPos = Vector2.new()
-
         PreviewHolder.InputBegan:Connect(function(inp)
             if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                rotatingPreview = true
-                lastInputPos = Vector2.new(inp.Position.X, inp.Position.Y)
-            end
-        end)
-
-        UserInputService.InputEnded:Connect(function(inp)
-            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                rotatingPreview = false
-            end
-        end)
-
-        UserInputService.InputChanged:Connect(function(inp)
-            if rotatingPreview and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-                local curPos = Vector2.new(inp.Position.X, inp.Position.Y)
-                local delta = curPos - lastInputPos
-                lastInputPos = curPos
-
-                rotYaw = rotYaw + delta.X * 0.015
-                rotPitch = math.clamp(rotPitch + delta.Y * 0.012, math.rad(-55), math.rad(55))
-                UpdatePreviewTransform()
+                local lastInputPos = Vector2.new(inp.Position.X, inp.Position.Y)
+                Library._ActiveDragCallback = function(moveInp)
+                    local curPos = Vector2.new(moveInp.Position.X, moveInp.Position.Y)
+                    local delta = curPos - lastInputPos
+                    lastInputPos = curPos
+                    rotYaw = rotYaw + delta.X * 0.015
+                    rotPitch = math.clamp(rotPitch + delta.Y * 0.012, math.rad(-55), math.rad(55))
+                    UpdatePreviewTransform()
+                end
             end
         end)
 
@@ -1911,7 +1859,7 @@ function CreateController:Window(options)
         end
 
         -- ==========================================
-        -- WORLD ESP С ДИНАМИЧЕСКИМ HP И ПЛАВНЫМ ИСЧЕЗНОВЕНИЕМ (FADE-OUT)
+        -- WORLD ESP (С КЭШИРОВАНИЕМ ПЕРСОНАЖЕЙ И БЫСТРЫМ BOUNDING BOX)
         -- ==========================================
         local WorldESPHolder = Instance.new("Folder", ScreenGui)
         WorldESPHolder.Name = "WorldESPElements"
@@ -1926,6 +1874,40 @@ function CreateController:Window(options)
             frame.Size = UDim2.new(0, dist, 0, thickness or 1.5)
             frame.Position = UDim2.new(0, mid.X, 0, mid.Y)
             frame.Rotation = math.deg(math.atan2(p2.Y - p1.Y, p2.X - p1.X))
+        end
+
+        local function CacheCharacterParts(esp, char)
+            esp.CachedChar = char
+            esp.HRP = char:FindFirstChild("HumanoidRootPart")
+            esp.Hum = char:FindFirstChildOfClass("Humanoid")
+            esp.Head = char:FindFirstChild("Head")
+            esp.EquippedTool = char:FindFirstChildOfClass("Tool")
+
+            -- Кэшируем пары костей один раз при спавне персонажа
+            if char:FindFirstChild("UpperTorso") then
+                local ut = char:FindFirstChild("UpperTorso")
+                local lt = char:FindFirstChild("LowerTorso")
+                local lua = char:FindFirstChild("LeftUpperArm")
+                local rua = char:FindFirstChild("RightUpperArm")
+                local lul = char:FindFirstChild("LeftUpperLeg")
+                local rul = char:FindFirstChild("RightUpperLeg")
+                esp.Bones = {
+                    {esp.Head, ut}, {ut, lt},
+                    {ut, lua}, {lua, char:FindFirstChild("LeftLowerArm")},
+                    {ut, rua}, {rua, char:FindFirstChild("RightLowerArm")},
+                    {lt, lul}, {lul, char:FindFirstChild("LeftLowerLeg")},
+                    {lt, rul}, {rul, char:FindFirstChild("RightLowerLeg")}
+                }
+            else
+                local torso = char:FindFirstChild("Torso")
+                esp.Bones = {
+                    {esp.Head, torso},
+                    {torso, char:FindFirstChild("Left Arm")},
+                    {torso, char:FindFirstChild("Right Arm")},
+                    {torso, char:FindFirstChild("Left Leg")},
+                    {torso, char:FindFirstChild("Right Leg")}
+                }
+            end
         end
 
         local function CreatePlayerESP(plr)
@@ -2000,7 +1982,7 @@ function CreateController:Window(options)
                 skel[i] = s
             end
 
-            PlayerESPObjects[plr] = {
+            local espData = {
                 Container = container,
                 Box = box,
                 OutBlack = outBlack,
@@ -2017,11 +1999,36 @@ function CreateController:Window(options)
                 LeftGame = false,
                 LastBounds = nil,
                 LastHpRatio = 1,
-                LastHpValue = 100
+                LastHpValue = 100,
+                CachedChar = nil,
+                HRP = nil,
+                Hum = nil,
+                Head = nil,
+                EquippedTool = nil,
+                Bones = {}
             }
+
+            local function OnCharAdded(char)
+                task.wait(0.1)
+                if char and char.Parent then
+                    CacheCharacterParts(espData, char)
+                    char.ChildAdded:Connect(function(child)
+                        if child:IsA("Tool") then espData.EquippedTool = child end
+                    end)
+                    char.ChildRemoved:Connect(function(child)
+                        if child == espData.EquippedTool then espData.EquippedTool = nil end
+                    end)
+                end
+            end
+
+            if plr.Character then OnCharAdded(plr.Character) end
+            plr.CharacterAdded:Connect(OnCharAdded)
+
+            PlayerESPObjects[plr] = espData
         end
 
         local function HidePlayerESP(esp)
+            if not esp.Box.Visible and not esp.NickTxt.Visible and not esp.Tracer.Visible then return end
             esp.Box.Visible = false
             esp.NickTxt.Visible = false
             esp.ItemTxt.Visible = false
@@ -2032,15 +2039,22 @@ function CreateController:Window(options)
         end
 
         for _, p in ipairs(Players:GetPlayers()) do CreatePlayerESP(p) end
-        Players.PlayerAdded:Connect(CreatePlayerESP)
-        Players.PlayerRemoving:Connect(function(p)
+        Connect(Players.PlayerAdded, CreatePlayerESP)
+        Connect(Players.PlayerRemoving, function(p)
             if PlayerESPObjects[p] then
-                -- Помечаем, что игрок вышел: ESP плавно исчезнет и удалится
                 PlayerESPObjects[p].LeftGame = true
             end
         end)
 
-        RunService.RenderStepped:Connect(function(dt)
+        -- Предварительно выделенный массив углов BoundingBox (0 аллокаций в цикле)
+        local BoxOffsets = {
+            Vector3.new(-1, -1, -1), Vector3.new( 1, -1, -1),
+            Vector3.new(-1,  1, -1), Vector3.new( 1,  1, -1),
+            Vector3.new(-1, -1,  1), Vector3.new( 1, -1,  1),
+            Vector3.new(-1,  1,  1), Vector3.new( 1,  1,  1)
+        }
+
+        Connect(RunService.RenderStepped, function(dt)
             local cam = workspace.CurrentCamera
             local boxOn = Library.Flags["ESP_Box"]
             local boxMethod = Library.Flags["ESP_BoxMethod"]
@@ -2064,8 +2078,8 @@ function CreateController:Window(options)
             local teamCheck = Library.Flags["ESP_TeamCheck"]
             local deadCheck = Library.Flags["ESP_DeadCheck"]
 
-            -- 1. Обновление 3D Preview
-            if Overlay and Overlay.Parent then
+            -- 1. Обновление 3D Preview (только если вкладка ESP сейчас открыта и видна!)
+            if Library.Opened and Overlay and Overlay.Parent and PreviewHolder.AbsoluteSize.X > 0 and espTab.Pages[1].Frame.Visible then
                 BoxFill.Visible = boxOn or boxFillOn
                 BoxFill.BackgroundTransparency = boxFillOn and 0.45 or 1
                 BoxFill.BackgroundColor3 = boxCol
@@ -2117,21 +2131,33 @@ function CreateController:Window(options)
                 end
             end
 
-            -- 2. Обновление World ESP с плавным исчезновением (Fade-Out)
-            if not cam then return end
+            -- Быстрый выход, если все опции ESP выключены
+            local anyESPEnabled = boxOn or boxFillOn or nickOn or itemOn or tracerOn or hpBarOn or hpTxtOn or skelOn
+            if not cam or not anyESPEnabled then
+                for _, esp in pairs(PlayerESPObjects) do
+                    HidePlayerESP(esp)
+                end
+                return
+            end
+
             local fadeSpeed = (dt or 0.016) * 3.0
+            local vpSize = cam.ViewportSize
+            local mouseLoc = tracerOrigin == "Mouse" and UserInputService:GetMouseLocation() or nil
 
             for plr, esp in pairs(PlayerESPObjects) do
                 local char = (not esp.LeftGame) and plr.Character or nil
-                local hrp = char and char:FindFirstChild("HumanoidRootPart")
-                local hum = char and char:FindFirstChildOfClass("Humanoid")
-                local head = char and char:FindFirstChild("Head")
+                if char and esp.CachedChar ~= char then
+                    CacheCharacterParts(esp, char)
+                end
+
+                local hrp = esp.HRP
+                local hum = esp.Hum
+                local head = esp.Head
 
                 local isSameTeam = teamCheck and (not esp.LeftGame) and (plr.Team ~= nil and plr.Team == LocalPlayer.Team)
                 local isDead = deadCheck and (not hum or hum.Health <= 0)
 
-                -- Если персонаж пропал, игрок вышел или гуманоид мёртв/отсутствует — запускаем плавное затухание
-                if esp.LeftGame or not char or not hrp or not head or not hum or isSameTeam or isDead then
+                if esp.LeftGame or not char or not hrp or not hrp.Parent or not head or not hum or isSameTeam or isDead then
                     esp.FadeAlpha = math.max(0, esp.FadeAlpha - fadeSpeed)
 
                     if esp.FadeAlpha <= 0 or not esp.LastBounds then
@@ -2143,7 +2169,6 @@ function CreateController:Window(options)
                         continue
                     end
 
-                    -- Плавное затухание на последних координатах (LastBounds)
                     local invAlpha = 1 - esp.FadeAlpha
                     local b = esp.LastBounds
                     local hpRatio = isDead and 0 or esp.LastHpRatio
@@ -2189,50 +2214,39 @@ function CreateController:Window(options)
                     esp.HpTxt.TextTransparency = invAlpha
                     esp.HpTxt.TextStrokeTransparency = 0.2 + 0.8 * invAlpha
 
-                    if esp.Tracer.Visible then
-                        esp.Tracer.BackgroundTransparency = invAlpha
-                    end
-
+                    if esp.Tracer.Visible then esp.Tracer.BackgroundTransparency = invAlpha end
                     for _, s in ipairs(esp.Skel) do
-                        if s.Visible then
-                            s.BackgroundTransparency = invAlpha
-                        end
+                        if s.Visible then s.BackgroundTransparency = invAlpha end
                     end
                     continue
                 end
 
-                -- Персонаж жив и активен — плавно проявляем ESP
+                -- Быстрая проверка нахождения персонажа перед камерой перед тяжелыми расчетами
+                local rootScreen, rootOnScreen = cam:WorldToViewportPoint(hrp.Position)
+                if rootScreen.Z <= 0 then
+                    HidePlayerESP(esp)
+                    continue
+                end
+
                 esp.FadeAlpha = math.min(1, esp.FadeAlpha + fadeSpeed * 2)
                 local invAlpha = 1 - esp.FadeAlpha
 
+                -- Быстрый расчет 2D-бокса через GetBoundingBox (8 точек вместо 120!)
+                local bbCFrame, bbSize = char:GetBoundingBox()
+                local halfSize = bbSize * 0.5
                 local minX, minY = math.huge, math.huge
                 local maxX, maxY = -math.huge, -math.huge
-                local anyVisible = false
+                local anyVisible = rootOnScreen
 
-                for _, part in ipairs(char:GetChildren()) do
-                    if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-                        local cf = part.CFrame
-                        local size = part.Size * 0.5
-                        local corners3D = {
-                            cf * Vector3.new(-size.X, -size.Y, -size.Z),
-                            cf * Vector3.new( size.X, -size.Y, -size.Z),
-                            cf * Vector3.new(-size.X,  size.Y, -size.Z),
-                            cf * Vector3.new( size.X,  size.Y, -size.Z),
-                            cf * Vector3.new(-size.X, -size.Y,  size.Z),
-                            cf * Vector3.new( size.X, -size.Y,  size.Z),
-                            cf * Vector3.new(-size.X,  size.Y,  size.Z),
-                            cf * Vector3.new( size.X,  size.Y,  size.Z),
-                        }
-                        for _, corner in ipairs(corners3D) do
-                            local pos, onScreen = cam:WorldToViewportPoint(corner)
-                            if pos.Z > 0 then
-                                if onScreen then anyVisible = true end
-                                if pos.X < minX then minX = pos.X end
-                                if pos.Y < minY then minY = pos.Y end
-                                if pos.X > maxX then maxX = pos.X end
-                                if pos.Y > maxY then maxY = pos.Y end
-                            end
-                        end
+                for i = 1, 8 do
+                    local worldCorner = bbCFrame * (halfSize * BoxOffsets[i])
+                    local pos, onScreen = cam:WorldToViewportPoint(worldCorner)
+                    if pos.Z > 0 then
+                        if onScreen then anyVisible = true end
+                        if pos.X < minX then minX = pos.X end
+                        if pos.Y < minY then minY = pos.Y end
+                        if pos.X > maxX then maxX = pos.X end
+                        if pos.Y > maxY then maxY = pos.Y end
                     end
                 end
 
@@ -2271,9 +2285,9 @@ function CreateController:Window(options)
                     esp.NickTxt.Size = UDim2.new(0, 200, 0, 16)
                 end
 
-                -- Item ESP
-                local equippedTool = char:FindFirstChildOfClass("Tool")
-                if itemOn and equippedTool then
+                -- Item ESP (из кэша)
+                local equippedTool = esp.EquippedTool
+                if itemOn and equippedTool and equippedTool.Parent == char then
                     esp.ItemTxt.Visible = true
                     esp.ItemTxt.TextColor3 = itemCol
                     esp.ItemTxt.TextTransparency = invAlpha
@@ -2303,7 +2317,7 @@ function CreateController:Window(options)
                     cData.Stroke.Transparency = invAlpha
                 end
 
-                -- Динамический цвет Health Bar и текста от значения HP
+                -- Health Bar
                 local hpRatio = math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1)
                 local curHpVal = math.floor(hum.Health)
                 esp.LastHpRatio = hpRatio
@@ -2330,50 +2344,25 @@ function CreateController:Window(options)
 
                 -- Трейсер
                 if tracerOn then
-                    local vpSize = cam.ViewportSize
                     local startVec = Vector2.new(vpSize.X / 2, vpSize.Y)
                     local endVec = Vector2.new(x + width / 2, y + height)
                     if tracerOrigin == "Top" then
                         startVec = Vector2.new(vpSize.X / 2, 0)
                         endVec = Vector2.new(x + width / 2, y)
                     elseif tracerOrigin == "Mouse" then
-                        startVec = UserInputService:GetMouseLocation()
+                        startVec = mouseLoc
                     end
                     Draw2DLine(esp.Tracer, startVec, endVec, tracerCol, 1.5, invAlpha)
                 else
                     esp.Tracer.Visible = false
                 end
 
-                -- Анатомический скелет
+                -- Скелет (из кэшированных пар костей)
                 if skelOn then
-                    local bones = {}
-                    if char:FindFirstChild("UpperTorso") then
-                        bones = {
-                            {head, char:FindFirstChild("UpperTorso")},
-                            {char:FindFirstChild("UpperTorso"), char:FindFirstChild("LowerTorso")},
-                            {char:FindFirstChild("UpperTorso"), char:FindFirstChild("LeftUpperArm")},
-                            {char:FindFirstChild("LeftUpperArm"), char:FindFirstChild("LeftLowerArm")},
-                            {char:FindFirstChild("UpperTorso"), char:FindFirstChild("RightUpperArm")},
-                            {char:FindFirstChild("RightUpperArm"), char:FindFirstChild("RightLowerArm")},
-                            {char:FindFirstChild("LowerTorso"), char:FindFirstChild("LeftUpperLeg")},
-                            {char:FindFirstChild("LeftUpperLeg"), char:FindFirstChild("LeftLowerLeg")},
-                            {char:FindFirstChild("LowerTorso"), char:FindFirstChild("RightUpperLeg")},
-                            {char:FindFirstChild("RightUpperLeg"), char:FindFirstChild("RightLowerLeg")}
-                        }
-                    else
-                        local torso = char:FindFirstChild("Torso")
-                        bones = {
-                            {head, torso},
-                            {torso, char:FindFirstChild("Left Arm")},
-                            {torso, char:FindFirstChild("Right Arm")},
-                            {torso, char:FindFirstChild("Left Leg")},
-                            {torso, char:FindFirstChild("Right Leg")}
-                        }
-                    end
-
+                    local bones = esp.Bones
                     for i = 1, 10 do
                         local pair = bones[i]
-                        if pair and pair[1] and pair[2] then
+                        if pair and pair[1] and pair[2] and pair[1].Parent and pair[2].Parent then
                             local pA, vA = cam:WorldToViewportPoint(pair[1].Position)
                             local pB, vB = cam:WorldToViewportPoint(pair[2].Position)
                             if vA and vB and pA.Z > 0 and pB.Z > 0 then
@@ -2475,6 +2464,7 @@ function CreateController:Window(options)
             Callback = function(col)
                 Library.Theme.Accent = col
                 CenterGlow.ImageColor3 = col
+                UpdateThemeGradients()
                 RefreshActiveKeybindsHUD()
             end
         })
