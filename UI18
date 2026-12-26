@@ -1,5 +1,5 @@
---// LemonStyle UI Library v2 (Luau / Roblox)
---// Columns (Left/Right) | Config Dropdown | Working ESP | Rotatable 3D ESP Preview
+--// LemonStyle UI Library FULL (Luau / Roblox)
+--// Font: Arcade | Columns | KeySystem | Watermark | Notify | Config JSON Dropdown | Working ESP + Rotatable 3D Preview
 
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
@@ -62,9 +62,18 @@ local function ResolveImage(val)
     val = tostring(val)
     if tonumber(val) then return "rbxassetid://" .. val end
     if val:match("^rbxassetid://") or val:match("^rbxthumb://") then return val end
+    if val:match("^https?://") and (getcustomasset or getsynasset) then
+        local ok, data = pcall(function() return game:HttpGet(val) end)
+        if ok and writefile then
+            local path = "lemon_img_" .. tostring(math.random(1000,9999)) .. ".png"
+            writefile(path, data)
+            return (getcustomasset or getsynasset)(path)
+        end
+    end
     return val
 end
 
+--// Бегущий Stroke ("змейка")
 local function AddSnakeStroke(frame, thickness)
     local stroke = Create("UIStroke", {
         Color = Color3.new(1,1,1),
@@ -121,9 +130,12 @@ local ScreenGui = Create("ScreenGui", {
     Parent = SafeParent()
 })
 
---// УВЕДОМЛЕНИЯ
+--// ==========================================
+--// УВЕДОМЛЕНИЯ (Notify)
+--// ==========================================
 local ActiveNotifs = {}
 local NotifContainer = Create("Frame", {
+    Name = "Notifications",
     Size = UDim2.new(0, 340, 0, 300),
     Position = UDim2.new(0.5, -170, 0.58, 0),
     BackgroundTransparency = 1,
@@ -190,7 +202,115 @@ function Library:Notify(cfg)
     end)
 end
 
---// СПИСОК КОНФИГОВ (для дропдауна)
+--// ==========================================
+--// ВАТЕРМАРК (CreateWatermark)
+--// ==========================================
+function Library:CreateWatermark(cfg)
+    local wm = Create("Frame", {
+        Size = UDim2.new(0, 260, 0, 32),
+        Position = UDim2.new(0, 18, 0, 18),
+        BackgroundColor3 = Library.Theme.Background,
+        BorderSizePixel = 0,
+        Parent = ScreenGui
+    }, { Create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
+    AddSnakeStroke(wm, 1.8)
+    MakeDraggable(wm)
+
+    Create("ImageLabel", {
+        Size = UDim2.new(0, 22, 0, 22),
+        Position = UDim2.new(0, 6, 0.5, -11),
+        BackgroundTransparency = 1,
+        Image = ResolveImage(cfg.Image or "123456789"),
+        Parent = wm
+    }, { Create("UICorner", {CornerRadius = UDim.new(0, 5)}) })
+
+    local txt = Create("TextLabel", {
+        Size = UDim2.new(1, -38, 1, 0),
+        Position = UDim2.new(0, 34, 0, 0),
+        BackgroundTransparency = 1,
+        Font = Library.Theme.Font,
+        TextSize = 13,
+        TextColor3 = Library.Theme.Text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Text = cfg.Text or "LEMON UI | 60 FPS",
+        Parent = wm
+    })
+    if cfg.AutoFPS then
+        RunService.RenderStepped:Connect(function(dt)
+            txt.Text = (cfg.Text or "LEMON UI") .. " | " .. math.floor(1 / math.max(dt, 0.001)) .. " FPS"
+        end)
+    end
+    return wm
+end
+
+--// ==========================================
+--// СИСТЕМА КЛЮЧЕЙ (add:keysystem)
+--// ==========================================
+local add = {}
+Library.add = add
+
+function add:keysystem(cfg, onUnlock)
+    local correctKey = cfg.Key or "Key1234"
+    local getKeyLink = cfg.Getkey or "discord.gg/lol"
+    local hours = cfg.Hours or 24
+
+    local ks = Create("Frame", {
+        Size = UDim2.new(0, 380, 0, 210),
+        Position = UDim2.new(0.5, -190, 0.5, -105),
+        BackgroundColor3 = Library.Theme.Background,
+        BorderSizePixel = 0,
+        Parent = ScreenGui
+    }, { Create("UICorner", {CornerRadius = UDim.new(0, 12)}) })
+    AddSnakeStroke(ks, 2)
+    MakeDraggable(ks)
+
+    Create("TextLabel", {
+        Size = UDim2.new(1, -30, 0, 28), Position = UDim2.new(0, 15, 0, 14),
+        BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 20,
+        TextColor3 = Library.Theme.Accent, Text = cfg.Title or "KEY SYSTEM", Parent = ks
+    })
+    Create("TextLabel", {
+        Size = UDim2.new(1, -30, 0, 20), Position = UDim2.new(0, 15, 0, 42),
+        BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 13,
+        TextColor3 = Library.Theme.SubText, Text = cfg.Subtitle or "Enter key to continue", Parent = ks
+    })
+    local box = Create("TextBox", {
+        Size = UDim2.new(1, -40, 0, 36), Position = UDim2.new(0, 20, 0, 78),
+        BackgroundColor3 = Library.Theme.Card, Font = Library.Theme.Font, TextSize = 14,
+        TextColor3 = Library.Theme.Text, PlaceholderText = "Paste key here...", Text = "", Parent = ks
+    }, { Create("UICorner", {CornerRadius = UDim.new(0, 6)}) })
+    local submit = Create("TextButton", {
+        Size = UDim2.new(0.46, 0, 0, 36), Position = UDim2.new(0, 20, 0, 132),
+        BackgroundColor3 = Library.Theme.AccentDark, Font = Library.Theme.Font, TextSize = 14,
+        TextColor3 = Color3.new(1,1,1), Text = "CHECK KEY", Parent = ks
+    }, { Create("UICorner", {CornerRadius = UDim.new(0, 6)}) })
+    local copyBtn = Create("TextButton", {
+        Size = UDim2.new(0.46, 0, 0, 36), Position = UDim2.new(0.54, -20, 0, 132),
+        BackgroundColor3 = Library.Theme.Card, Font = Library.Theme.Font, TextSize = 14,
+        TextColor3 = Library.Theme.Text, Text = "GET KEY", Parent = ks
+    }, { Create("UICorner", {CornerRadius = UDim.new(0, 6)}) })
+
+    copyBtn.MouseButton1Click:Connect(function()
+        if setclipboard then setclipboard(getKeyLink) end
+        Library:Notify({Text = "Copied: " .. getKeyLink, Duration = 3})
+    end)
+    submit.MouseButton1Click:Connect(function()
+        if box.Text == correctKey then
+            Library.KeyExpireTime = os.time() + (hours * 3600)
+            Library:Notify({Text = "Key accepted! Valid for " .. hours .. "h", Duration = 3})
+            Tween(ks, 0.3, {Size = UDim2.new(0, 0, 0, 0), Position = UDim2.new(0.5, 0, 0.5, 0)})
+            task.wait(0.32)
+            ks:Destroy()
+            if onUnlock then onUnlock() end
+        else
+            Library:Notify({Text = "Invalid key!", Duration = 3})
+        end
+    end)
+end
+
+--// ==========================================
+--// КОНФИГИ (JSON + список для Dropdown)
+--// ==========================================
 function Library:GetConfigList()
     local list = {}
     if listfiles and isfolder and isfolder(Library.FolderName) then
@@ -239,7 +359,9 @@ function Library:LoadConfig(name)
     Library:Notify({Text = "Config loaded: " .. name, Duration = 3})
 end
 
---// РАБОЧИЙ ESP РЕНДЕР (для всех игроков в мире)
+--// ==========================================
+--// РАБОЧИЙ ESP В МИРЕ
+--// ==========================================
 local ESPObjects = {}
 local ESPFolder = Create("Folder", {Name = "LemonESP", Parent = ScreenGui})
 
@@ -259,45 +381,34 @@ local function CreatePlayerESP(plr)
         BorderSizePixel = 0,
         Parent = gui
     })
-    local boxStroke = Create("UIStroke", {
-        Color = Library.Theme.Accent,
-        Thickness = 1.5,
-        Parent = box
-    })
+    local boxStroke = Create("UIStroke", {Color = Library.Theme.Accent, Thickness = 1.5, Parent = box})
     local hpBg = Create("Frame", {
-        Size = UDim2.new(0, 4, 1, 0),
-        Position = UDim2.new(0, -6, 0, 0),
-        BackgroundColor3 = Color3.fromRGB(20, 20, 20),
-        BorderSizePixel = 0,
-        Parent = gui
+        Size = UDim2.new(0, 4, 1, 0), Position = UDim2.new(0, -6, 0, 0),
+        BackgroundColor3 = Color3.fromRGB(20, 20, 20), BorderSizePixel = 0, Parent = gui
     })
     local hpFill = Create("Frame", {
-        Size = UDim2.new(1, 0, 1, 0),
-        Position = UDim2.new(0, 0, 0, 0),
-        BackgroundColor3 = Color3.fromRGB(0, 255, 106),
-        BorderSizePixel = 0,
-        Parent = hpBg
+        Size = UDim2.new(1, 0, 1, 0), BackgroundColor3 = Color3.fromRGB(0, 255, 106),
+        BorderSizePixel = 0, Parent = hpBg
     })
     local nick = Create("TextLabel", {
-        Size = UDim2.new(2, 0, 0, 18),
-        Position = UDim2.new(-0.5, 0, 0, -20),
-        BackgroundTransparency = 1,
-        Font = Library.Theme.Font,
-        TextSize = 12,
-        TextColor3 = Color3.new(1,1,1),
-        Text = plr.Name,
-        Parent = gui
+        Size = UDim2.new(2, 0, 0, 18), Position = UDim2.new(-0.5, 0, 0, -20),
+        BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 12,
+        TextColor3 = Color3.new(1,1,1), Text = plr.Name, Parent = gui
     })
-    ESPObjects[plr] = {Gui = gui, Box = box, Stroke = boxStroke, HPBg = hpBg, HPFill = hpFill, Nick = nick, Alpha = 1}
+    local face = Create("ImageLabel", {
+        Size = UDim2.new(0, 16, 0, 16), Position = UDim2.new(0, -20, 0, -19),
+        BackgroundTransparency = 1, Visible = false,
+        Image = Players:GetUserThumbnailAsync(plr.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size48x48),
+        Parent = gui
+    }, { Create("UICorner", {CornerRadius = UDim.new(1, 0)}) })
+
+    ESPObjects[plr] = {Gui = gui, Box = box, Stroke = boxStroke, HPBg = hpBg, HPFill = hpFill, Nick = nick, Face = face, Alpha = 1}
 end
 
 for _, p in ipairs(Players:GetPlayers()) do CreatePlayerESP(p) end
 Players.PlayerAdded:Connect(CreatePlayerESP)
 Players.PlayerRemoving:Connect(function(p)
-    if ESPObjects[p] then
-        ESPObjects[p].Gui:Destroy()
-        ESPObjects[p] = nil
-    end
+    if ESPObjects[p] then ESPObjects[p].Gui:Destroy() ESPObjects[p] = nil end
 end)
 
 RunService.RenderStepped:Connect(function(dt)
@@ -329,11 +440,14 @@ RunService.RenderStepped:Connect(function(dt)
             obj.Nick.Visible = Library.Flags.ESP_Nick == true
             obj.Nick.Text = Library.Flags.ESP_HPText and (plr.Name .. " [" .. math.floor(hpPct * 100) .. "%]") or plr.Name
             obj.Nick.TextTransparency = 1 - obj.Alpha
+            obj.Face.Visible = Library.Flags.ESP_Image == true
+            obj.Face.ImageTransparency = 1 - obj.Alpha
         else
             if Library.Flags.ESP_DeadCheck and obj.Alpha > 0 then
                 obj.Alpha = math.max(0, obj.Alpha - dt * 2.5)
                 obj.Stroke.Transparency = 1 - obj.Alpha
                 obj.Nick.TextTransparency = 1 - obj.Alpha
+                obj.Face.ImageTransparency = 1 - obj.Alpha
             else
                 obj.Gui.Enabled = false
             end
@@ -341,7 +455,9 @@ RunService.RenderStepped:Connect(function(dt)
     end
 end)
 
---// СОЗДАНИЕ ОКНА
+--// ==========================================
+--// СОЗДАНИЕ ОКНА (Create:Window)
+--// ==========================================
 local CreateAPI = {}
 Library.Create = CreateAPI
 
@@ -349,57 +465,50 @@ function CreateAPI:Window(cfg)
     Library.UIKeybind = cfg.Keybind or Enum.KeyCode.RightControl
 
     local MobileBtn = Create("ImageButton", {
-        Size = UDim2.new(0, 48, 0, 48),
-        Position = UDim2.new(0, 15, 0.5, -24),
-        BackgroundColor3 = Library.Theme.Card,
-        Image = ResolveImage(cfg.MobileImage or cfg.Logo or "123456789"),
-        BorderSizePixel = 0,
-        Parent = ScreenGui
+        Size = UDim2.new(0, 48, 0, 48), Position = UDim2.new(0, 15, 0.5, -24),
+        BackgroundColor3 = Library.Theme.Card, Image = ResolveImage(cfg.MobileImage or cfg.Logo or "123456789"),
+        BorderSizePixel = 0, Parent = ScreenGui
     }, { Create("UICorner", {CornerRadius = UDim.new(1, 0)}) })
     AddSnakeStroke(MobileBtn, 1.8)
     MakeDraggable(MobileBtn)
 
     local Main = Create("Frame", {
-        Size = UDim2.new(0, 820, 0, 490),
-        Position = UDim2.new(0.5, -410, 0.5, -245),
-        BackgroundColor3 = Library.Theme.Background,
-        BorderSizePixel = 0,
-        ClipsDescendants = true,
-        Parent = ScreenGui
+        Size = UDim2.new(0, 820, 0, 490), Position = UDim2.new(0.5, -410, 0.5, -245),
+        BackgroundColor3 = Library.Theme.Background, BorderSizePixel = 0, ClipsDescendants = true, Parent = ScreenGui
     }, { Create("UICorner", {CornerRadius = UDim.new(0, 14)}) })
     AddSnakeStroke(Main, 2.2)
+
+    -- Подсветка посередине
+    Create("Frame", {
+        Size = UDim2.new(0.8, 0, 0.8, 0), Position = UDim2.new(0.1, 0, 0.1, 0),
+        BackgroundColor3 = Library.Theme.Accent, BackgroundTransparency = 0.93,
+        BorderSizePixel = 0, ZIndex = 0, Parent = Main
+    }, {
+        Create("UICorner", {CornerRadius = UDim.new(1, 0)}),
+        Create("UIGradient", {
+            Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0,1), NumberSequenceKeypoint.new(0.5,0.82), NumberSequenceKeypoint.new(1,1)}),
+            Rotation = 45
+        })
+    })
 
     local TopBar = Create("Frame", {Size = UDim2.new(1, 0, 0, 52), BackgroundTransparency = 1, Parent = Main})
     MakeDraggable(Main, TopBar)
 
     Create("ImageLabel", {
-        Size = UDim2.new(0, 34, 0, 34),
-        Position = UDim2.new(0, 14, 0, 9),
-        BackgroundTransparency = 1,
-        Image = ResolveImage(cfg.Logo or "123456789"),
-        Parent = TopBar
+        Size = UDim2.new(0, 34, 0, 34), Position = UDim2.new(0, 14, 0, 9),
+        BackgroundTransparency = 1, Image = ResolveImage(cfg.Logo or "123456789"), Parent = TopBar
     })
     Create("TextLabel", {
-        Size = UDim2.new(0, 200, 0, 22),
-        Position = UDim2.new(0, 56, 0, 9),
-        BackgroundTransparency = 1,
-        Font = Library.Theme.Font,
-        TextSize = 20,
-        TextColor3 = Library.Theme.Text,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Text = cfg.Name or "LEMON",
-        Parent = TopBar
+        Size = UDim2.new(0, 200, 0, 22), Position = UDim2.new(0, 56, 0, 9),
+        BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 20,
+        TextColor3 = Library.Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+        Text = cfg.Name or "LEMON", Parent = TopBar
     })
     Create("TextLabel", {
-        Size = UDim2.new(0, 200, 0, 14),
-        Position = UDim2.new(0, 56, 0, 31),
-        BackgroundTransparency = 1,
-        Font = Library.Theme.Font,
-        TextSize = 11,
-        TextColor3 = Library.Theme.SubText,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Text = cfg.Subtitle or "Premium UI",
-        Parent = TopBar
+        Size = UDim2.new(0, 200, 0, 14), Position = UDim2.new(0, 56, 0, 31),
+        BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 11,
+        TextColor3 = Library.Theme.SubText, TextXAlignment = Enum.TextXAlignment.Left,
+        Text = cfg.Subtitle or "Premium UI", Parent = TopBar
     })
 
     local CloseBtn = Create("TextButton", {
@@ -415,36 +524,56 @@ function CreateAPI:Window(cfg)
     end)
 
     local Sidebar = Create("Frame", {
-        Size = UDim2.new(0, 175, 1, -60),
-        Position = UDim2.new(0, 10, 0, 52),
-        BackgroundColor3 = Library.Theme.Sidebar,
-        BorderSizePixel = 0,
-        Parent = Main
+        Size = UDim2.new(0, 175, 1, -60), Position = UDim2.new(0, 10, 0, 52),
+        BackgroundColor3 = Library.Theme.Sidebar, BorderSizePixel = 0, Parent = Main
     }, { Create("UICorner", {CornerRadius = UDim.new(0, 10)}) })
 
     local TabList = Create("ScrollingFrame", {
-        Size = UDim2.new(1, -12, 1, -80),
-        Position = UDim2.new(0, 6, 0, 8),
-        BackgroundTransparency = 1,
-        ScrollBarThickness = 0,
-        Parent = Sidebar
+        Size = UDim2.new(1, -12, 1, -90), Position = UDim2.new(0, 6, 0, 8),
+        BackgroundTransparency = 1, ScrollBarThickness = 0, Parent = Sidebar
     }, { Create("UIListLayout", {Padding = UDim.new(0, 6)}) })
 
+    -- Профиль снизу слева (Лицо + Ник + Таймер ключа)
+    local ProfileCard = Create("Frame", {
+        Size = UDim2.new(1, -12, 0, 72), Position = UDim2.new(0, 6, 1, -78),
+        BackgroundColor3 = Library.Theme.Card, BorderSizePixel = 0, Parent = Sidebar
+    }, { Create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
+    local thumb = Players:GetUserThumbnailAsync(LocalPlayer.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+    Create("ImageLabel", {
+        Size = UDim2.new(0, 38, 0, 38), Position = UDim2.new(0, 8, 0, 10),
+        BackgroundTransparency = 1, Image = thumb, Parent = ProfileCard
+    }, { Create("UICorner", {CornerRadius = UDim.new(1, 0)}) })
+    Create("TextLabel", {
+        Size = UDim2.new(1, -54, 0, 18), Position = UDim2.new(0, 52, 0, 12),
+        BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 13,
+        TextColor3 = Library.Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+        Text = LocalPlayer.Name, Parent = ProfileCard
+    })
+    local KeyTimeLbl = Create("TextLabel", {
+        Size = UDim2.new(1, -16, 0, 16), Position = UDim2.new(0, 8, 1, -20),
+        BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 11,
+        TextColor3 = Library.Theme.Accent, TextXAlignment = Enum.TextXAlignment.Left,
+        Text = "Key: Lifetime", Parent = ProfileCard
+    })
+    task.spawn(function()
+        while KeyTimeLbl.Parent do
+            if Library.KeyExpireTime then
+                local rem = math.max(0, Library.KeyExpireTime - os.time())
+                KeyTimeLbl.Text = string.format("Key: %02dh %02dm %02ds", math.floor(rem/3600), math.floor((rem%3600)/60), rem%60)
+            end
+            task.wait(1)
+        end
+    end)
+
     local ContentArea = Create("Frame", {
-        Size = UDim2.new(1, -205, 1, -60),
-        Position = UDim2.new(0, 195, 0, 52),
-        BackgroundTransparency = 1,
-        Parent = Main
+        Size = UDim2.new(1, -205, 1, -60), Position = UDim2.new(0, 195, 0, 52),
+        BackgroundTransparency = 1, Parent = Main
     })
 
-    -- 2D Colorpicker popup
     local function OpenColorPicker(defaultColor, callback)
         local popup = Create("Frame", {
-            Size = UDim2.new(0, 210, 0, 198),
-            Position = UDim2.new(0.5, -105, 0.5, -99),
-            BackgroundColor3 = Library.Theme.Card,
-            ZIndex = 60,
-            Parent = ScreenGui
+            Size = UDim2.new(0, 210, 0, 198), Position = UDim2.new(0.5, -105, 0.5, -99),
+            BackgroundColor3 = Library.Theme.Card, ZIndex = 60, Parent = ScreenGui
         }, { Create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
         AddSnakeStroke(popup, 1.5)
         MakeDraggable(popup)
@@ -499,10 +628,8 @@ function CreateAPI:Window(cfg)
     function Window:CreateTab(tabName)
         local isFirst = (#Window.Tabs == 0)
         local tabBtn = Create("TextButton", {
-            Size = UDim2.new(1, 0, 0, 36),
-            BackgroundColor3 = Library.Theme.Card,
-            BackgroundTransparency = isFirst and 0 or 1,
-            Font = Library.Theme.Font, TextSize = 13,
+            Size = UDim2.new(1, 0, 0, 36), BackgroundColor3 = Library.Theme.Card,
+            BackgroundTransparency = isFirst and 0 or 1, Font = Library.Theme.Font, TextSize = 13,
             TextColor3 = isFirst and Library.Theme.Text or Library.Theme.SubText,
             TextXAlignment = Enum.TextXAlignment.Left, Text = "  " .. tabName, Parent = TabList
         }, { Create("UICorner", {CornerRadius = UDim.new(0, 7)}) })
@@ -535,12 +662,10 @@ function CreateAPI:Window(cfg)
 
             local root = Create("Frame", {Size = UDim2.new(1, 0, 1, 0), BackgroundTransparency = 1, Visible = firstP, Parent = pagesHolder})
 
-            -- Две колонки (Columns Left / Right)
             local leftCol = Create("ScrollingFrame", {
                 Size = UDim2.new(0.49, 0, 1, 0), Position = UDim2.new(0, 0, 0, 0),
                 BackgroundTransparency = 1, ScrollBarThickness = 2, AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = root
             }, { Create("UIListLayout", {Padding = UDim.new(0, 8)}) })
-
             local rightCol = Create("ScrollingFrame", {
                 Size = UDim2.new(0.49, 0, 1, 0), Position = UDim2.new(0.51, 0, 0, 0),
                 BackgroundTransparency = 1, ScrollBarThickness = 2, AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = root
@@ -568,7 +693,7 @@ function CreateAPI:Window(cfg)
                         Create("UICorner", {CornerRadius = UDim.new(0, 7)})
                     })
                     Create("TextLabel", {
-                        Size = UDim2.new(0.52, 0, 1, 0), Position = UDim2.new(0, 10, 0, 0),
+                        Size = UDim2.new(0.5, 0, 1, 0), Position = UDim2.new(0, 10, 0, 0),
                         BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 12,
                         TextColor3 = Library.Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
                         Text = tCfg.Name or "Toggle", Parent = row
@@ -586,8 +711,7 @@ function CreateAPI:Window(cfg)
                     local obj = {}
                     local rightOff = 50
                     function obj:Set(val)
-                        state = val
-                        Library.Flags[flag] = val
+                        state = val Library.Flags[flag] = val
                         Tween(switch, 0.18, {BackgroundColor3 = state and Library.Theme.Accent or Color3.fromRGB(55, 50, 70)})
                         Tween(knob, 0.18, {Position = state and UDim2.new(1, -16, 0.5, -7) or UDim2.new(0, 2, 0.5, -7)})
                         if tCfg.Callback then tCfg.Callback(state) end
@@ -608,6 +732,27 @@ function CreateAPI:Window(cfg)
                         Library.Objects[cFlag] = cObj
                         sw.MouseButton1Click:Connect(function() OpenColorPicker(col, function(nc) cObj:Set(nc) end) end)
                         return cObj
+                    end
+
+                    function obj:Keybind(kCfg)
+                        local kFlag = kCfg.Flag or (flag .. "_Bind")
+                        local bind = kCfg.Default or Enum.KeyCode.Unknown
+                        Library.Flags[kFlag] = bind
+                        local bBtn = Create("TextButton", {
+                            Size = UDim2.new(0, 52, 0, 18), Position = UDim2.new(1, -rightOff - 52, 0.5, -9),
+                            BackgroundColor3 = Library.Theme.Background, Font = Library.Theme.Font, TextSize = 10,
+                            TextColor3 = Library.Theme.SubText, Text = bind.Name, Parent = row
+                        }, { Create("UICorner", {CornerRadius = UDim.new(0, 4)}) })
+                        rightOff = rightOff + 58
+                        local binding = false
+                        bBtn.MouseButton1Click:Connect(function() binding = true bBtn.Text = "..." end)
+                        UserInputService.InputBegan:Connect(function(inp, gpe)
+                            if binding and inp.UserInputType == Enum.UserInputType.Keyboard then
+                                binding = false bind = inp.KeyCode Library.Flags[kFlag] = bind bBtn.Text = bind.Name
+                            elseif not gpe and inp.KeyCode == bind and bind ~= Enum.KeyCode.Unknown then
+                                obj:Set(not state)
+                            end
+                        end)
                     end
                     return obj
                 end
@@ -678,7 +823,6 @@ function CreateAPI:Window(cfg)
 
                     local open = false
                     local ddObj = {}
-
                     function ddObj:Refresh(newOpts)
                         opts = newOpts or {}
                         for _, c in ipairs(listHolder:GetChildren()) do
@@ -692,26 +836,20 @@ function CreateAPI:Window(cfg)
                             ob.MouseButton1Click:Connect(function()
                                 cur = opt Library.Flags[flag] = opt
                                 btn.Text = "  " .. (dCfg.Name or "Dropdown") .. ": " .. opt
-                                open = false
-                                Tween(row, 0.18, {Size = UDim2.new(1, -4, 0, 34)})
+                                open = false Tween(row, 0.18, {Size = UDim2.new(1, -4, 0, 34)})
                                 if dCfg.Callback then dCfg.Callback(opt) end
                             end)
                         end
-                        if open then
-                            Tween(row, 0.18, {Size = UDim2.new(1, -4, 0, 38 + #opts * 27)})
-                        end
+                        if open then Tween(row, 0.18, {Size = UDim2.new(1, -4, 0, 38 + #opts * 27)}) end
                     end
-
                     function ddObj:Set(v)
                         cur = v Library.Flags[flag] = v
                         btn.Text = "  " .. (dCfg.Name or "Dropdown") .. ": " .. v
                         if dCfg.Callback then dCfg.Callback(v) end
                     end
-
                     ddObj:Refresh(opts)
                     btn.MouseButton1Click:Connect(function()
-                        open = not open
-                        Tween(row, 0.18, {Size = UDim2.new(1, -4, 0, open and (38 + #opts * 27) or 34)})
+                        open = not open Tween(row, 0.18, {Size = UDim2.new(1, -4, 0, open and (38 + #opts * 27) or 34)})
                     end)
                     Library.Objects[flag] = ddObj
                     return ddObj
@@ -738,6 +876,24 @@ function CreateAPI:Window(cfg)
                     end)
                 end
 
+                function API:Label(lCfg)
+                    local row = Create("Frame", {Size = UDim2.new(1, -4, 0, 28), BackgroundTransparency = 1, Parent = scroll})
+                    local off = 6
+                    if lCfg.Image then
+                        Create("ImageLabel", {
+                            Size = UDim2.new(0, 22, 0, 22), Position = UDim2.new(0, 4, 0.5, -11),
+                            BackgroundTransparency = 1, Image = ResolveImage(lCfg.Image), Parent = row
+                        }, { Create("UICorner", {CornerRadius = UDim.new(1, 0)}) })
+                        off = 32
+                    end
+                    Create("TextLabel", {
+                        Size = UDim2.new(1, -off, 1, 0), Position = UDim2.new(0, off, 0, 0),
+                        BackgroundTransparency = 1, Font = Library.Theme.Font, TextSize = 12,
+                        TextColor3 = lCfg.Color or Library.Theme.Text, TextXAlignment = Enum.TextXAlignment.Left,
+                        Text = lCfg.Text or "", Parent = row
+                    })
+                end
+
                 return API
             end
 
@@ -755,7 +911,7 @@ function CreateAPI:Window(cfg)
         return Tab
     end
 
-    --// ESP TAB с вращающимся 3D Preview (горизонтально и вертикально) и ESP прямо на Humanoid
+    --// ESP TAB с вращающимся 3D Preview и ESP на Humanoid
     function Window:TabESP(name)
         local tab = Window:CreateTab(name or "Visuals")
         local p = tab.DefaultPage
@@ -764,17 +920,19 @@ function CreateAPI:Window(cfg)
         left:Toggle({Name = "Box ESP", Flag = "ESP_Box", Default = true}):Colorpicker({Flag = "ESP_BoxColor", Default = Library.Theme.Accent})
         left:Dropdown({Name = "Box Method", Flag = "ESP_BoxMethod", Options = {"Normal", "Corners"}, Default = "Corners"})
         left:Toggle({Name = "Box Filled", Flag = "ESP_Filled", Default = false})
+        left:Toggle({Name = "Tracer ESP", Flag = "ESP_Tracer", Default = false}):Colorpicker({Flag = "ESP_TracerColor", Default = Library.Theme.Accent})
+        left:Dropdown({Name = "Tracer Origin", Flag = "ESP_TracerOrigin", Options = {"Mouse", "Top", "Bottom"}, Default = "Bottom"})
         left:Toggle({Name = "Health Bar", Flag = "ESP_HPBar", Default = true})
         left:Toggle({Name = "Health Text", Flag = "ESP_HPText", Default = true})
+        left:Toggle({Name = "Skeleton ESP", Flag = "ESP_Skeleton", Default = false})
+        left:Toggle({Name = "Item ESP", Flag = "ESP_Item", Default = false})
         left:Toggle({Name = "Nickname ESP", Flag = "ESP_Nick", Default = true})
+        left:Toggle({Name = "Image Player ESP", Flag = "ESP_Image", Default = true})
         left:Toggle({Name = "Team Check", Flag = "ESP_TeamCheck", Default = true})
         left:Toggle({Name = "Dead Check", Flag = "ESP_DeadCheck", Default = true})
 
-        -- 3D Preview справа (вращение по X и Y мышкой!)
         local prevCard = Create("Frame", {
-            Size = UDim2.new(1, -4, 0, 340),
-            BackgroundColor3 = Library.Theme.Card,
-            Parent = p.Right.Frame
+            Size = UDim2.new(1, -4, 0, 340), BackgroundColor3 = Library.Theme.Card, Parent = p.Right.Frame
         }, { Create("UICorner", {CornerRadius = UDim.new(0, 8)}) })
         AddSnakeStroke(prevCard, 1.5)
 
@@ -782,15 +940,12 @@ function CreateAPI:Window(cfg)
             Size = UDim2.new(1, 0, 0, 26), BackgroundTransparency = 1, Font = Library.Theme.Font,
             TextSize = 12, TextColor3 = Library.Theme.Accent, Text = "ESP PREVIEW (Drag to rotate)", Parent = prevCard
         })
-
         local vp = Create("ViewportFrame", {
-            Size = UDim2.new(1, -12, 1, -34), Position = UDim2.new(0, 6, 0, 28),
-            BackgroundTransparency = 1, Parent = prevCard
+            Size = UDim2.new(1, -12, 1, -34), Position = UDim2.new(0, 6, 0, 28), BackgroundTransparency = 1, Parent = prevCard
         })
         local cam = Create("Camera", {Parent = vp})
         vp.CurrentCamera = cam
 
-        -- Оверлей ESP прямо на превью-модельке
         local prevBox = Create("Frame", {
             Size = UDim2.new(0, 120, 0, 190), Position = UDim2.new(0.5, -60, 0.5, -95),
             BackgroundColor3 = Library.Theme.Accent, BackgroundTransparency = 1, Parent = vp
@@ -806,15 +961,13 @@ function CreateAPI:Window(cfg)
             TextColor3 = Color3.new(1,1,1), Text = LocalPlayer.Name, Parent = prevBox
         })
 
-        -- Вращение камеры вокруг Humanoid (горизонтально и вертикально)
         local yaw, pitch, dist = 0, 0.15, 6.2
         local rotating, lastPos = false, nil
         local centerPos = Vector3.new(0, 0, 0)
 
         vp.InputBegan:Connect(function(inp)
             if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-                rotating = true
-                lastPos = inp.Position
+                rotating = true lastPos = inp.Position
             end
         end)
         UserInputService.InputEnded:Connect(function(inp)
@@ -843,7 +996,6 @@ function CreateAPI:Window(cfg)
         RunService.RenderStepped:Connect(function()
             local offset = CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0) * Vector3.new(0, 0, dist)
             cam.CFrame = CFrame.new(centerPos + offset, centerPos)
-
             prevStroke.Enabled = Library.Flags.ESP_Box == true
             prevStroke.Color = Library.Flags.ESP_BoxColor or Library.Theme.Accent
             prevBox.BackgroundColor3 = Library.Flags.ESP_BoxColor or Library.Theme.Accent
