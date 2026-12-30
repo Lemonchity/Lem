@@ -1,0 +1,2177 @@
+--// ============================================================
+--// LOL UI Library v3 for Roblox (ByAI)
+--// Полная самодостаточная библиотека + встроенный модуль ESP
+--// ============================================================
+
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+
+local LolLib = {}
+LolLib.Add = {}
+
+local Theme = {
+    BgMain = Color3.fromRGB(16, 14, 28),
+    BgPanel = Color3.fromRGB(22, 19, 38),
+    BgElement = Color3.fromRGB(28, 24, 48),
+    BgInput = Color3.fromRGB(18, 16, 32),
+    Border = Color3.fromRGB(80, 68, 130),
+    TextMain = Color3.fromRGB(245, 245, 255),
+    TextSub = Color3.fromRGB(165, 160, 195),
+    Cyan = Color3.fromRGB(0, 255, 255),
+    Purple = Color3.fromRGB(157, 78, 221),
+    Pink = Color3.fromRGB(235, 64, 251),
+    Green = Color3.fromRGB(46, 255, 138),
+    Red = Color3.fromRGB(255, 75, 95),
+    Gold = Color3.fromRGB(255, 215, 0),
+}
+
+-- ============================================================
+-- Вспомогательные функции
+-- ============================================================
+local function Create(class, props)
+    local inst = Instance.new(class)
+    if props then
+        for k, v in pairs(props) do
+            if k ~= "Parent" then
+                inst[k] = v
+            end
+        end
+        if props.Parent then
+            inst.Parent = props.Parent
+        end
+    end
+    return inst
+end
+
+local function AddCorner(inst, radius)
+    return Create("UICorner", {
+        CornerRadius = UDim.new(0, radius or 8),
+        Parent = inst
+    })
+end
+
+local function AddStroke(inst, color, thickness, transparency)
+    return Create("UIStroke", {
+        Color = color or Theme.Border,
+        Thickness = thickness or 1,
+        Transparency = transparency or 0,
+        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+        Parent = inst
+    })
+end
+
+local function AddNeonGradient(inst, rotation)
+    return Create("UIGradient", {
+        Rotation = rotation or 0,
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Theme.Cyan),
+            ColorSequenceKeypoint.new(0.5, Theme.Purple),
+            ColorSequenceKeypoint.new(1, Theme.Pink)
+        }),
+        Parent = inst
+    })
+end
+
+local function Tween(inst, info, props)
+    local t = TweenService:Create(inst, info, props)
+    t:Play()
+    return t
+end
+
+local function ColorToHex(color)
+    return string.format("#%02X%02X%02X",
+        math.clamp(math.round(color.R * 255), 0, 255),
+        math.clamp(math.round(color.G * 255), 0, 255),
+        math.clamp(math.round(color.B * 255), 0, 255)
+    )
+end
+
+local function HexToColor(hex)
+    hex = tostring(hex):gsub("#", "")
+    if #hex == 6 then
+        local r = tonumber(hex:sub(1, 2), 16)
+        local g = tonumber(hex:sub(3, 4), 16)
+        local b = tonumber(hex:sub(5, 6), 16)
+        if r and g and b then
+            return Color3.fromRGB(r, g, b)
+        end
+    end
+    return nil
+end
+
+local function MakeDraggable(handle, target)
+    local dragging = false
+    local dragInput, dragStart, startPos
+
+    handle.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPos = target.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    handle.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            target.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y
+            )
+        end
+    end)
+end
+
+-- ============================================================
+-- Создание окна: LolLib:CreateWindow(config)
+-- ============================================================
+function LolLib:CreateWindow(config)
+    config = config or {}
+    local titleText = config.Title or "Lol"
+    local subText = config.Subtitle or "ByAI"
+    local taglineText = config.Tagline or "///   Gaming  •  Lua  •  Roblox  •  UI Library"
+    local toggleKey = config.ToggleKey or Enum.KeyCode.RightShift
+
+    local guiParent = (typeof(gethui) == "function" and gethui()) or CoreGui
+    local old = guiParent:FindFirstChild("LolLib_UI")
+    if old then old:Destroy() end
+
+    local ScreenGui = Create("ScreenGui", {
+        Name = "LolLib_UI",
+        ResetOnSpawn = false,
+        ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+        IgnoreGuiInset = true,
+        Parent = guiParent
+    })
+
+    -- Слой для всплывающих окон (2D ColorPicker и др.)
+    local Overlay = Create("Frame", {
+        Name = "Overlay",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        ZIndex = 50,
+        Parent = ScreenGui
+    })
+
+    local PopupBlocker = Create("TextButton", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Text = "",
+        Visible = false,
+        ZIndex = 51,
+        Parent = Overlay
+    })
+
+    local ActivePopup = nil
+    local function ClosePopup()
+        if ActivePopup then
+            ActivePopup:Destroy()
+            ActivePopup = nil
+        end
+        PopupBlocker.Visible = false
+    end
+    PopupBlocker.MouseButton1Click:Connect(ClosePopup)
+
+    -- 2D ColorPicker Popup
+    local function OpenColorPickerPopup(anchorButton, initialColor, onChange)
+        ClosePopup()
+        PopupBlocker.Visible = true
+
+        local h, s, v = Color3.toHSV(initialColor or Theme.Cyan)
+        local currentColor = initialColor or Theme.Cyan
+
+        local absPos = anchorButton.AbsolutePosition
+        local absSize = anchorButton.AbsoluteSize
+        local vpSize = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(1280, 720)
+
+        local popW, popH = 210, 200
+        local posX = math.clamp(absPos.X + absSize.X - popW, 8, vpSize.X - popW - 8)
+        local posY = absPos.Y + absSize.Y + 6
+        if posY + popH > vpSize.Y - 8 then
+            posY = math.max(8, absPos.Y - popH - 6)
+        end
+
+        local Popup = Create("Frame", {
+            Size = UDim2.fromOffset(popW, popH),
+            Position = UDim2.fromOffset(posX, posY),
+            BackgroundColor3 = Theme.BgMain,
+            ZIndex = 55,
+            Parent = Overlay
+        })
+        AddCorner(Popup, 10)
+        AddStroke(Popup, Theme.Cyan, 1.2)
+        ActivePopup = Popup
+
+        -- 2D Saturation / Value квадрат
+        local SVBox = Create("TextButton", {
+            Size = UDim2.fromOffset(162, 134),
+            Position = UDim2.fromOffset(10, 10),
+            BackgroundColor3 = Color3.fromHSV(h, 1, 1),
+            AutoButtonColor = false,
+            Text = "",
+            ZIndex = 56,
+            Parent = Popup
+        })
+        AddCorner(SVBox, 6)
+
+        local SatLayer = Create("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+            ZIndex = 57,
+            Parent = SVBox
+        })
+        AddCorner(SatLayer, 6)
+        Create("UIGradient", {
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 0),
+                NumberSequenceKeypoint.new(1, 1)
+            }),
+            Parent = SatLayer
+        })
+
+        local ValLayer = Create("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.new(0, 0, 0),
+            BorderSizePixel = 0,
+            ZIndex = 58,
+            Parent = SVBox
+        })
+        AddCorner(ValLayer, 6)
+        Create("UIGradient", {
+            Rotation = 90,
+            Transparency = NumberSequence.new({
+                NumberSequenceKeypoint.new(0, 1),
+                NumberSequenceKeypoint.new(1, 0)
+            }),
+            Parent = ValLayer
+        })
+
+        local SVCursor = Create("Frame", {
+            Size = UDim2.fromOffset(10, 10),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromScale(s, 1 - v),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            ZIndex = 59,
+            Parent = SVBox
+        })
+        AddCorner(SVCursor, 5)
+        AddStroke(SVCursor, Color3.new(0, 0, 0), 1.5)
+
+        -- Вертикальная полоса Hue
+        local HueBar = Create("TextButton", {
+            Size = UDim2.fromOffset(16, 134),
+            Position = UDim2.fromOffset(182, 10),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            AutoButtonColor = false,
+            Text = "",
+            ZIndex = 56,
+            Parent = Popup
+        })
+        AddCorner(HueBar, 6)
+        Create("UIGradient", {
+            Rotation = 90,
+            Color = ColorSequence.new({
+                ColorSequenceKeypoint.new(0.00, Color3.fromRGB(255, 0, 0)),
+                ColorSequenceKeypoint.new(0.17, Color3.fromRGB(255, 255, 0)),
+                ColorSequenceKeypoint.new(0.33, Color3.fromRGB(0, 255, 0)),
+                ColorSequenceKeypoint.new(0.50, Color3.fromRGB(0, 255, 255)),
+                ColorSequenceKeypoint.new(0.67, Color3.fromRGB(0, 0, 255)),
+                ColorSequenceKeypoint.new(0.83, Color3.fromRGB(255, 0, 255)),
+                ColorSequenceKeypoint.new(1.00, Color3.fromRGB(255, 0, 0)),
+            }),
+            Parent = HueBar
+        })
+
+        local HueCursor = Create("Frame", {
+            Size = UDim2.new(1, 4, 0, 4),
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.new(0.5, 0, h, 0),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            ZIndex = 59,
+            Parent = HueBar
+        })
+        AddStroke(HueCursor, Color3.new(0, 0, 0), 1)
+
+        -- Превью + Hex
+        local PreviewSwatch = Create("Frame", {
+            Size = UDim2.fromOffset(30, 30),
+            Position = UDim2.fromOffset(10, 156),
+            BackgroundColor3 = currentColor,
+            ZIndex = 56,
+            Parent = Popup
+        })
+        AddCorner(PreviewSwatch, 6)
+        AddStroke(PreviewSwatch, Theme.Border, 1)
+
+        local HexBox = Create("TextBox", {
+            Size = UDim2.fromOffset(148, 30),
+            Position = UDim2.fromOffset(50, 156),
+            BackgroundColor3 = Theme.BgInput,
+            Text = ColorToHex(currentColor),
+            TextColor3 = Theme.TextMain,
+            Font = Enum.Font.Code,
+            TextSize = 13,
+            ClearTextOnFocus = false,
+            ZIndex = 56,
+            Parent = Popup
+        })
+        AddCorner(HexBox, 6)
+        AddStroke(HexBox, Theme.Border, 1)
+
+        local function ApplyHSV(fromHex)
+            currentColor = Color3.fromHSV(h, s, v)
+            SVBox.BackgroundColor3 = Color3.fromHSV(h, 1, 1)
+            SVCursor.Position = UDim2.fromScale(s, 1 - v)
+            HueCursor.Position = UDim2.new(0.5, 0, h, 0)
+            PreviewSwatch.BackgroundColor3 = currentColor
+            if not fromHex then
+                HexBox.Text = ColorToHex(currentColor)
+            end
+            if onChange then
+                onChange(currentColor)
+            end
+        end
+
+        local draggingSV = false
+        local draggingHue = false
+
+        local function UpdateSV(pos)
+            local relX = math.clamp((pos.X - SVBox.AbsolutePosition.X) / SVBox.AbsoluteSize.X, 0, 1)
+            local relY = math.clamp((pos.Y - SVBox.AbsolutePosition.Y) / SVBox.AbsoluteSize.Y, 0, 1)
+            s = relX
+            v = 1 - relY
+            ApplyHSV(false)
+        end
+
+        local function UpdateHue(pos)
+            local relY = math.clamp((pos.Y - HueBar.AbsolutePosition.Y) / HueBar.AbsoluteSize.Y, 0, 1)
+            h = relY
+            ApplyHSV(false)
+        end
+
+        SVBox.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                draggingSV = true
+                UpdateSV(inp.Position)
+            end
+        end)
+
+        HueBar.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                draggingHue = true
+                UpdateHue(inp.Position)
+            end
+        end)
+
+        UserInputService.InputChanged:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+                if draggingSV then UpdateSV(inp.Position) end
+                if draggingHue then UpdateHue(inp.Position) end
+            end
+        end)
+
+        UserInputService.InputEnded:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                draggingSV = false
+                draggingHue = false
+            end
+        end)
+
+        HexBox.FocusLost:Connect(function()
+            local parsed = HexToColor(HexBox.Text)
+            if parsed then
+                h, s, v = Color3.toHSV(parsed)
+                ApplyHSV(true)
+            else
+                HexBox.Text = ColorToHex(currentColor)
+            end
+        end)
+    end
+
+    -- ============================================================
+    -- Главное окно (MainFrame)
+    -- ============================================================
+    local defaultSize = UDim2.fromOffset(760, 480)
+    local expandedSize = UDim2.fromOffset(880, 540)
+    local isExpanded = false
+    local isVisible = true
+
+    local MainFrame = Create("Frame", {
+        Name = "MainFrame",
+        Size = defaultSize,
+        Position = UDim2.fromScale(0.5, 0.5),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        BackgroundColor3 = Theme.BgMain,
+        BackgroundTransparency = 0.06,
+        ClipsDescendants = true,
+        Parent = ScreenGui
+    })
+    AddCorner(MainFrame, 14)
+    local MainStroke = AddStroke(MainFrame, Color3.new(1, 1, 1), 1.6, 0.15)
+    AddNeonGradient(MainStroke, 25)
+
+    -- Шапка (Header)
+    local Header = Create("Frame", {
+        Name = "Header",
+        Size = UDim2.new(1, 0, 0, 54),
+        BackgroundColor3 = Theme.BgPanel,
+        BackgroundTransparency = 0.2,
+        BorderSizePixel = 0,
+        Parent = MainFrame
+    })
+    MakeDraggable(Header, MainFrame)
+
+    Create("Frame", {
+        Size = UDim2.new(1, 0, 0, 1),
+        Position = UDim2.new(0, 0, 1, -1),
+        BackgroundColor3 = Theme.Border,
+        BackgroundTransparency = 0.4,
+        BorderSizePixel = 0,
+        Parent = Header
+    })
+
+    local Logo = Create("TextLabel", {
+        Size = UDim2.fromOffset(36, 36),
+        Position = UDim2.fromOffset(14, 9),
+        BackgroundColor3 = Theme.BgElement,
+        Text = "♛",
+        TextColor3 = Theme.Cyan,
+        TextSize = 20,
+        Font = Enum.Font.GothamBold,
+        Parent = Header
+    })
+    AddCorner(Logo, 8)
+    AddStroke(Logo, Theme.Cyan, 1, 0.4)
+
+    Create("TextLabel", {
+        Size = UDim2.fromOffset(220, 22),
+        Position = UDim2.fromOffset(58, 8),
+        BackgroundTransparency = 1,
+        Text = titleText .. "  •  " .. subText,
+        TextColor3 = Theme.TextMain,
+        TextSize = 15,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = Header
+    })
+
+    Create("TextLabel", {
+        Size = UDim2.fromOffset(340, 16),
+        Position = UDim2.fromOffset(58, 30),
+        BackgroundTransparency = 1,
+        Text = taglineText,
+        TextColor3 = Theme.TextSub,
+        TextSize = 11,
+        Font = Enum.Font.Code,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = Header
+    })
+
+    -- Кнопки управления окном (—, □, ×)
+    local WinControls = Create("Frame", {
+        Size = UDim2.fromOffset(102, 28),
+        Position = UDim2.new(1, -114, 0.5, -14),
+        BackgroundTransparency = 1,
+        Parent = Header
+    })
+    Create("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 6),
+        HorizontalAlignment = Enum.HorizontalAlignment.Right,
+        Parent = WinControls
+    })
+
+    local function MakeWinBtn(text, color, callback)
+        local b = Create("TextButton", {
+            Size = UDim2.fromOffset(28, 28),
+            BackgroundColor3 = Theme.BgElement,
+            Text = text,
+            TextColor3 = color or Theme.TextMain,
+            TextSize = 14,
+            Font = Enum.Font.GothamBold,
+            Parent = WinControls
+        })
+        AddCorner(b, 6)
+        AddStroke(b, Theme.Border, 1, 0.3)
+        b.MouseButton1Click:Connect(callback)
+        return b
+    end
+
+    local function SetWindowVisible(state)
+        isVisible = state
+        MainFrame.Visible = state
+        if not state then ClosePopup() end
+    end
+
+    MakeWinBtn("—", Theme.TextSub, function() SetWindowVisible(false) end)
+    MakeWinBtn("□", Theme.Cyan, function()
+        isExpanded = not isExpanded
+        Tween(MainFrame, TweenInfo.new(0.22, Enum.EasingStyle.Quad), {
+            Size = isExpanded and expandedSize or defaultSize
+        })
+    end)
+    MakeWinBtn("×", Theme.Red, function()
+        ClosePopup()
+        ScreenGui:Destroy()
+    end)
+
+    -- Панель вкладок (TabBar)
+    local TabBar = Create("Frame", {
+        Name = "TabBar",
+        Size = UDim2.new(1, -24, 0, 38),
+        Position = UDim2.fromOffset(12, 62),
+        BackgroundColor3 = Theme.BgPanel,
+        BackgroundTransparency = 0.3,
+        Parent = MainFrame
+    })
+    AddCorner(TabBar, 9)
+    AddStroke(TabBar, Theme.Border, 1, 0.4)
+
+    Create("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        Padding = UDim.new(0, 6),
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Parent = TabBar
+    })
+    Create("UIPadding", {
+        PaddingLeft = UDim.new(0, 6),
+        PaddingRight = UDim.new(0, 6),
+        Parent = TabBar
+    })
+
+    local PagesContainer = Create("Frame", {
+        Name = "Pages",
+        Size = UDim2.new(1, -24, 1, -114),
+        Position = UDim2.fromOffset(12, 106),
+        BackgroundTransparency = 1,
+        Parent = MainFrame
+    })
+
+    -- ============================================================
+    -- Виджет статуса и часов (левый нижний угол)
+    -- ============================================================
+    local StatusWidget = Create("Frame", {
+        Size = UDim2.fromOffset(230, 56),
+        Position = UDim2.new(0, 16, 1, -72),
+        BackgroundColor3 = Theme.BgMain,
+        BackgroundTransparency = 0.12,
+        Parent = ScreenGui
+    })
+    AddCorner(StatusWidget, 10)
+    AddStroke(StatusWidget, Theme.Border, 1.2)
+
+    Create("TextLabel", {
+        Size = UDim2.fromOffset(36, 36),
+        Position = UDim2.fromOffset(10, 10),
+        BackgroundColor3 = Theme.BgElement,
+        Text = "☺",
+        TextColor3 = Theme.Cyan,
+        TextSize = 20,
+        Font = Enum.Font.GothamBold,
+        Parent = StatusWidget
+    })
+
+    Create("TextLabel", {
+        Size = UDim2.fromOffset(160, 18),
+        Position = UDim2.fromOffset(54, 8),
+        BackgroundTransparency = 1,
+        Text = subText .. "  •  ● Online",
+        TextColor3 = Theme.Green,
+        TextSize = 12,
+        Font = Enum.Font.GothamBold,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = StatusWidget
+    })
+
+    local ClockLabel = Create("TextLabel", {
+        Size = UDim2.fromOffset(165, 16),
+        Position = UDim2.fromOffset(54, 28),
+        BackgroundTransparency = 1,
+        Text = os.date("%H:%M:%S  |  %b %d, %Y"),
+        TextColor3 = Theme.TextSub,
+        TextSize = 11,
+        Font = Enum.Font.Code,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Parent = StatusWidget
+    })
+
+    task.spawn(function()
+        while ScreenGui.Parent do
+            ClockLabel.Text = os.date("%H:%M:%S  |  %b %d, %Y")
+            task.wait(1)
+        end
+    end)
+
+    -- ============================================================
+    -- Мобильная кнопка (правый нижний угол)
+    -- ============================================================
+    local MobileToggle = Create("TextButton", {
+        Size = UDim2.fromOffset(54, 54),
+        Position = UDim2.new(1, -74, 1, -74),
+        BackgroundColor3 = Theme.BgMain,
+        Text = "≡",
+        TextColor3 = Theme.Cyan,
+        TextSize = 24,
+        Font = Enum.Font.GothamBold,
+        Parent = ScreenGui
+    })
+    AddCorner(MobileToggle, 27)
+    local mStroke = AddStroke(MobileToggle, Color3.new(1, 1, 1), 1.8)
+    AddNeonGradient(mStroke, 45)
+    MakeDraggable(MobileToggle, MobileToggle)
+    MobileToggle.MouseButton1Click:Connect(function()
+        SetWindowVisible(not isVisible)
+    end)
+
+    -- ============================================================
+    -- Контейнер уведомлений (Notify)
+    -- ============================================================
+    local NotifyHolder = Create("Frame", {
+        Size = UDim2.fromOffset(320, 260),
+        Position = UDim2.new(0.5, -160, 1, -276),
+        BackgroundTransparency = 1,
+        ZIndex = 40,
+        Parent = ScreenGui
+    })
+    Create("UIListLayout", {
+        VerticalAlignment = Enum.VerticalAlignment.Bottom,
+        Padding = UDim.new(0, 8),
+        Parent = NotifyHolder
+    })
+
+    local WindowObj = {
+        ScreenGui = ScreenGui,
+        MainFrame = MainFrame,
+        ToggleKey = toggleKey
+    }
+
+    UserInputService.InputBegan:Connect(function(input, gameProcessed)
+        if gameProcessed then return end
+        if WindowObj.ToggleKey and input.KeyCode == WindowObj.ToggleKey then
+            SetWindowVisible(not isVisible)
+        end
+    end)
+
+    function WindowObj:Notify(opts)
+        opts = opts or {}
+        local nTitle = opts.Title or "Notification"
+        local nContent = opts.Content or ""
+        local nDuration = opts.Duration or 3.2
+
+        local Card = Create("Frame", {
+            Size = UDim2.new(1, 0, 0, 62),
+            BackgroundColor3 = Theme.BgMain,
+            BackgroundTransparency = 0.08,
+            ClipsDescendants = true,
+            ZIndex = 41,
+            Parent = NotifyHolder
+        })
+        AddCorner(Card, 10)
+        AddStroke(Card, Theme.Cyan, 1.2, 0.2)
+
+        Create("TextLabel", {
+            Size = UDim2.fromOffset(26, 26),
+            Position = UDim2.fromOffset(10, 10),
+            BackgroundTransparency = 1,
+            Text = "🔔",
+            TextSize = 16,
+            ZIndex = 42,
+            Parent = Card
+        })
+
+        Create("TextLabel", {
+            Size = UDim2.new(1, -76, 0, 18),
+            Position = UDim2.fromOffset(42, 8),
+            BackgroundTransparency = 1,
+            Text = nTitle,
+            TextColor3 = Theme.TextMain,
+            TextSize = 13,
+            Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            ZIndex = 42,
+            Parent = Card
+        })
+
+        Create("TextLabel", {
+            Size = UDim2.new(1, -54, 0, 26),
+            Position = UDim2.fromOffset(42, 26),
+            BackgroundTransparency = 1,
+            Text = nContent,
+            TextColor3 = Theme.TextSub,
+            TextSize = 11,
+            Font = Enum.Font.Gotham,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top,
+            ZIndex = 42,
+            Parent = Card
+        })
+
+        local CloseBtn = Create("TextButton", {
+            Size = UDim2.fromOffset(20, 20),
+            Position = UDim2.new(1, -26, 0, 6),
+            BackgroundTransparency = 1,
+            Text = "×",
+            TextColor3 = Theme.TextSub,
+            TextSize = 16,
+            Font = Enum.Font.GothamBold,
+            ZIndex = 42,
+            Parent = Card
+        })
+
+        local Progress = Create("Frame", {
+            Size = UDim2.new(1, 0, 0, 3),
+            Position = UDim2.new(0, 0, 1, -3),
+            BackgroundColor3 = Theme.Cyan,
+            BorderSizePixel = 0,
+            ZIndex = 42,
+            Parent = Card
+        })
+        AddNeonGradient(Progress, 0)
+
+        local closed = false
+        local function Dismiss()
+            if closed then return end
+            closed = true
+            if Card and Card.Parent then Card:Destroy() end
+        end
+        CloseBtn.MouseButton1Click:Connect(Dismiss)
+
+        Tween(Progress, TweenInfo.new(nDuration, Enum.EasingStyle.Linear), {
+            Size = UDim2.new(0, 0, 0, 3)
+        })
+        task.delay(nDuration, Dismiss)
+    end
+
+    -- ============================================================
+    -- Вкладки: WindowObj:AddTab(name, icon, singleColumn)
+    -- ============================================================
+    local Tabs = {}
+
+    local function UpdateTabWidths()
+        local count = #Tabs
+        if count == 0 then return end
+        local gap = 6
+        local scale = 1 / count
+        for _, t in ipairs(Tabs) do
+            t.Button.Size = UDim2.new(scale, -gap, 0, 28)
+        end
+    end
+
+    function WindowObj:AddTab(name, icon, singleColumn)
+        local tabBtn = Create("TextButton", {
+            Size = UDim2.new(0, 120, 0, 28),
+            BackgroundColor3 = Theme.BgElement,
+            BackgroundTransparency = #Tabs == 0 and 0 or 0.65,
+            Text = (icon and (icon .. "  ") or "") .. (name or "Tab"),
+            TextColor3 = #Tabs == 0 and Theme.Cyan or Theme.TextSub,
+            TextSize = 13,
+            Font = Enum.Font.GothamSemibold,
+            Parent = TabBar
+        })
+        AddCorner(tabBtn, 7)
+        local btnStroke = AddStroke(tabBtn, #Tabs == 0 and Theme.Cyan or Theme.Border, 1, #Tabs == 0 and 0.2 or 0.7)
+
+        local Page = Create("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Visible = (#Tabs == 0),
+            Parent = PagesContainer
+        })
+
+        local LeftCol = Create("ScrollingFrame", {
+            Size = singleColumn and UDim2.fromScale(1, 1) or UDim2.new(0.56, -6, 1, 0),
+            BackgroundColor3 = Theme.BgPanel,
+            BackgroundTransparency = 0.25,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 4,
+            ScrollBarImageColor3 = Theme.Purple,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            Parent = Page
+        })
+        AddCorner(LeftCol, 10)
+        AddStroke(LeftCol, Theme.Border, 1, 0.45)
+
+        Create("UIListLayout", {
+            Padding = UDim.new(0, 8),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            Parent = LeftCol
+        })
+        Create("UIPadding", {
+            PaddingTop = UDim.new(0, 10),
+            PaddingBottom = UDim.new(0, 10),
+            PaddingLeft = UDim.new(0, 10),
+            PaddingRight = UDim.new(0, 10),
+            Parent = LeftCol
+        })
+
+        local RightCol = nil
+        if not singleColumn then
+            RightCol = Create("Frame", {
+                Size = UDim2.new(0.44, -6, 1, 0),
+                Position = UDim2.new(0.56, 6, 0, 0),
+                BackgroundColor3 = Theme.BgPanel,
+                BackgroundTransparency = 0.25,
+                Parent = Page
+            })
+            AddCorner(RightCol, 10)
+            AddStroke(RightCol, Theme.Border, 1, 0.45)
+        end
+
+        local entry = {Button = tabBtn, Stroke = btnStroke, Page = Page}
+        table.insert(Tabs, entry)
+        UpdateTabWidths()
+
+        tabBtn.MouseButton1Click:Connect(function()
+            for _, t in ipairs(Tabs) do
+                local active = (t == entry)
+                t.Page.Visible = active
+                t.Button.BackgroundTransparency = active and 0 or 0.65
+                t.Button.TextColor3 = active and Theme.Cyan or Theme.TextSub
+                t.Stroke.Color = active and Theme.Cyan or Theme.Border
+                t.Stroke.Transparency = active and 0.2 or 0.7
+            end
+        end)
+
+        local TabObj = {}
+
+        -- 1. TOGGLE (с поддержкой AddColorPicker и AddKeybind)
+        function TabObj:AddToggle(tOpts)
+            tOpts = tOpts or {}
+            local state = tOpts.Default or false
+
+            local Row = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 38),
+                BackgroundColor3 = Theme.BgElement,
+                Parent = LeftCol
+            })
+            AddCorner(Row, 8)
+            AddStroke(Row, Theme.Border, 1, 0.5)
+
+            Create("TextLabel", {
+                Size = UDim2.new(1, -150, 1, 0),
+                Position = UDim2.fromOffset(12, 0),
+                BackgroundTransparency = 1,
+                Text = tOpts.Name or "Toggle",
+                TextColor3 = Theme.TextMain,
+                TextSize = 13,
+                Font = Enum.Font.GothamSemibold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Parent = Row
+            })
+
+            local RightGroup = Create("Frame", {
+                Size = UDim2.new(0, 145, 1, 0),
+                Position = UDim2.new(1, -155, 0, 0),
+                BackgroundTransparency = 1,
+                Parent = Row
+            })
+            Create("UIListLayout", {
+                FillDirection = Enum.FillDirection.Horizontal,
+                HorizontalAlignment = Enum.HorizontalAlignment.Right,
+                VerticalAlignment = Enum.VerticalAlignment.Center,
+                Padding = UDim.new(0, 6),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Parent = RightGroup
+            })
+
+            local SwitchBg = Create("TextButton", {
+                Size = UDim2.fromOffset(42, 22),
+                BackgroundColor3 = state and Theme.Purple or Theme.BgInput,
+                Text = "",
+                AutoButtonColor = false,
+                LayoutOrder = 10,
+                Parent = RightGroup
+            })
+            AddCorner(SwitchBg, 11)
+            local swStroke = AddStroke(SwitchBg, state and Theme.Cyan or Theme.Border, 1)
+
+            local Knob = Create("Frame", {
+                Size = UDim2.fromOffset(16, 16),
+                Position = state and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3),
+                BackgroundColor3 = state and Theme.Cyan or Theme.TextSub,
+                Parent = SwitchBg
+            })
+            AddCorner(Knob, 8)
+
+            local function SetState(val, silent)
+                state = val and true or false
+                Tween(SwitchBg, TweenInfo.new(0.15), {
+                    BackgroundColor3 = state and Theme.Purple or Theme.BgInput
+                })
+                Tween(Knob, TweenInfo.new(0.15), {
+                    Position = state and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3),
+                    BackgroundColor3 = state and Theme.Cyan or Theme.TextSub
+                })
+                swStroke.Color = state and Theme.Cyan or Theme.Border
+                if not silent and tOpts.Callback then
+                    tOpts.Callback(state)
+                end
+            end
+
+            SwitchBg.MouseButton1Click:Connect(function()
+                SetState(not state)
+            end)
+
+            local ToggleObj = {}
+            function ToggleObj:Set(val, silent) SetState(val, silent) end
+            function ToggleObj:Get() return state end
+
+            function ToggleObj:AddColorPicker(cOpts)
+                cOpts = cOpts or {}
+                local col = cOpts.Default or Theme.Cyan
+                local Swatch = Create("TextButton", {
+                    Size = UDim2.fromOffset(24, 20),
+                    BackgroundColor3 = col,
+                    Text = "",
+                    LayoutOrder = 2,
+                    Parent = RightGroup
+                })
+                AddCorner(Swatch, 5)
+                AddStroke(Swatch, Theme.Border, 1)
+
+                Swatch.MouseButton1Click:Connect(function()
+                    OpenColorPickerPopup(Swatch, col, function(newCol)
+                        col = newCol
+                        Swatch.BackgroundColor3 = col
+                        if cOpts.Callback then cOpts.Callback(col) end
+                    end)
+                end)
+
+                local cpObj = {}
+                function cpObj:Get() return col end
+                function cpObj:Set(newCol, silent)
+                    col = newCol
+                    Swatch.BackgroundColor3 = col
+                    if not silent and cOpts.Callback then cOpts.Callback(col) end
+                end
+                return cpObj
+            end
+
+            function ToggleObj:AddKeybind(kOpts)
+                kOpts = kOpts or {}
+                local boundKey = kOpts.Default
+                local listening = false
+
+                local KeyBtn = Create("TextButton", {
+                    Size = UDim2.fromOffset(56, 20),
+                    BackgroundColor3 = Theme.BgInput,
+                    Text = boundKey and ("[" .. boundKey.Name .. "]") or "[None]",
+                    TextColor3 = Theme.TextSub,
+                    TextSize = 11,
+                    Font = Enum.Font.Code,
+                    LayoutOrder = 1,
+                    Parent = RightGroup
+                })
+                AddCorner(KeyBtn, 5)
+                AddStroke(KeyBtn, Theme.Border, 1)
+
+                KeyBtn.MouseButton1Click:Connect(function()
+                    listening = true
+                    KeyBtn.Text = "[...]"
+                    KeyBtn.TextColor3 = Theme.Cyan
+                end)
+
+                UserInputService.InputBegan:Connect(function(inp, gp)
+                    if listening then
+                        if inp.UserInputType == Enum.UserInputType.Keyboard then
+                            listening = false
+                            if inp.KeyCode == Enum.KeyCode.Escape or inp.KeyCode == Enum.KeyCode.Backspace then
+                                boundKey = nil
+                                KeyBtn.Text = "[None]"
+                            else
+                                boundKey = inp.KeyCode
+                                KeyBtn.Text = "[" .. boundKey.Name .. "]"
+                            end
+                            KeyBtn.TextColor3 = Theme.TextSub
+                            if kOpts.OnChanged then kOpts.OnChanged(boundKey) end
+                        end
+                        return
+                    end
+                    if not gp and boundKey and inp.KeyCode == boundKey then
+                        if kOpts.SyncToggle ~= false then
+                            SetState(not state)
+                        end
+                        if kOpts.Callback then kOpts.Callback(state) end
+                    end
+                end)
+
+                local kbObj = {}
+                function kbObj:Get() return boundKey end
+                function kbObj:Set(newKey)
+                    boundKey = newKey
+                    KeyBtn.Text = boundKey and ("[" .. boundKey.Name .. "]") or "[None]"
+                end
+                return kbObj
+            end
+
+            return ToggleObj
+        end
+
+        -- 2. SLIDER
+        function TabObj:AddSlider(sOpts)
+            sOpts = sOpts or {}
+            local minV = sOpts.Min or 0
+            local maxV = sOpts.Max or 100
+            local val = math.clamp(sOpts.Default or minV, minV, maxV)
+            local suffix = sOpts.Suffix or ""
+
+            local Box = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 52),
+                BackgroundColor3 = Theme.BgElement,
+                Parent = LeftCol
+            })
+            AddCorner(Box, 8)
+            AddStroke(Box, Theme.Border, 1, 0.5)
+
+            Create("TextLabel", {
+                Size = UDim2.new(0.65, 0, 0, 20),
+                Position = UDim2.fromOffset(12, 6),
+                BackgroundTransparency = 1,
+                Text = sOpts.Name or "Slider",
+                TextColor3 = Theme.TextMain,
+                TextSize = 13,
+                Font = Enum.Font.GothamSemibold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Parent = Box
+            })
+
+            local ValLabel = Create("TextLabel", {
+                Size = UDim2.new(0.35, -12, 0, 20),
+                Position = UDim2.new(0.65, 0, 0, 6),
+                BackgroundTransparency = 1,
+                Text = tostring(val) .. suffix,
+                TextColor3 = Theme.Cyan,
+                TextSize = 12,
+                Font = Enum.Font.Code,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                Parent = Box
+            })
+
+            local Track = Create("TextButton", {
+                Size = UDim2.new(1, -24, 0, 8),
+                Position = UDim2.fromOffset(12, 34),
+                BackgroundColor3 = Theme.BgInput,
+                Text = "",
+                AutoButtonColor = false,
+                Parent = Box
+            })
+            AddCorner(Track, 4)
+
+            local pct = (maxV == minV) and 0 or ((val - minV) / (maxV - minV))
+            local Fill = Create("Frame", {
+                Size = UDim2.fromScale(pct, 1),
+                BackgroundColor3 = Theme.Cyan,
+                Parent = Track
+            })
+            AddCorner(Fill, 4)
+            AddNeonGradient(Fill, 0)
+
+            local function SetValue(newVal, silent)
+                val = math.clamp(math.round(newVal), minV, maxV)
+                local p = (maxV == minV) and 0 or ((val - minV) / (maxV - minV))
+                Fill.Size = UDim2.fromScale(p, 1)
+                ValLabel.Text = tostring(val) .. suffix
+                if not silent and sOpts.Callback then
+                    sOpts.Callback(val)
+                end
+            end
+
+            local dragging = false
+            local function UpdateFromPos(pos)
+                local rel = math.clamp((pos.X - Track.AbsolutePosition.X) / Track.AbsoluteSize.X, 0, 1)
+                SetValue(minV + (maxV - minV) * rel)
+            end
+
+            Track.InputBegan:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    dragging = true
+                    UpdateFromPos(inp.Position)
+                end
+            end)
+            UserInputService.InputChanged:Connect(function(inp)
+                if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+                    UpdateFromPos(inp.Position)
+                end
+            end)
+            UserInputService.InputEnded:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                    dragging = false
+                end
+            end)
+
+            local SliderObj = {}
+            function SliderObj:Set(v, silent) SetValue(v, silent) end
+            function SliderObj:Get() return val end
+            return SliderObj
+        end
+
+        -- 3. DROPDOWN
+        function TabObj:AddDropdown(dOpts)
+            dOpts = dOpts or {}
+            local options = dOpts.Options or {}
+            local selected = dOpts.Default or options[1] or "None"
+            local open = false
+
+            local Container = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 38),
+                BackgroundColor3 = Theme.BgElement,
+                ClipsDescendants = true,
+                Parent = LeftCol
+            })
+            AddCorner(Container, 8)
+            AddStroke(Container, Theme.Border, 1, 0.5)
+
+            local HeaderBtn = Create("TextButton", {
+                Size = UDim2.new(1, 0, 0, 38),
+                BackgroundTransparency = 1,
+                Text = "",
+                Parent = Container
+            })
+
+            Create("TextLabel", {
+                Size = UDim2.new(0.5, 0, 1, 0),
+                Position = UDim2.fromOffset(12, 0),
+                BackgroundTransparency = 1,
+                Text = dOpts.Name or "Dropdown",
+                TextColor3 = Theme.TextMain,
+                TextSize = 13,
+                Font = Enum.Font.GothamSemibold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Parent = HeaderBtn
+            })
+
+            local SelLabel = Create("TextLabel", {
+                Size = UDim2.new(0.5, -16, 1, 0),
+                Position = UDim2.new(0.5, 0, 0, 0),
+                BackgroundTransparency = 1,
+                Text = tostring(selected) .. "  ▾",
+                TextColor3 = Theme.Cyan,
+                TextSize = 12,
+                Font = Enum.Font.GothamSemibold,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                Parent = HeaderBtn
+            })
+
+            local ListFrame = Create("Frame", {
+                Size = UDim2.new(1, -16, 0, #options * 28),
+                Position = UDim2.fromOffset(8, 40),
+                BackgroundTransparency = 1,
+                Parent = Container
+            })
+            Create("UIListLayout", {Padding = UDim.new(0, 4), Parent = ListFrame})
+
+            local function SetOption(opt, silent)
+                selected = opt
+                SelLabel.Text = tostring(selected) .. (open and "  ▴" or "  ▾")
+                if not silent and dOpts.Callback then dOpts.Callback(selected) end
+            end
+
+            for _, opt in ipairs(options) do
+                local ob = Create("TextButton", {
+                    Size = UDim2.new(1, 0, 0, 24),
+                    BackgroundColor3 = Theme.BgInput,
+                    Text = tostring(opt),
+                    TextColor3 = Theme.TextMain,
+                    TextSize = 12,
+                    Font = Enum.Font.Gotham,
+                    Parent = ListFrame
+                })
+                AddCorner(ob, 5)
+                ob.MouseButton1Click:Connect(function()
+                    open = false
+                    SetOption(opt)
+                    Tween(Container, TweenInfo.new(0.15), {Size = UDim2.new(1, 0, 0, 38)})
+                end)
+            end
+
+            HeaderBtn.MouseButton1Click:Connect(function()
+                open = not open
+                SelLabel.Text = tostring(selected) .. (open and "  ▴" or "  ▾")
+                local targetH = open and (46 + #options * 28) or 38
+                Tween(Container, TweenInfo.new(0.15), {Size = UDim2.new(1, 0, 0, targetH)})
+            end)
+
+            local DropObj = {}
+            function DropObj:Set(v, silent) SetOption(v, silent) end
+            function DropObj:Get() return selected end
+            return DropObj
+        end
+
+        -- 4. COLOR PICKER (самостоятельная строка)
+        function TabObj:AddColorPicker(cOpts)
+            cOpts = cOpts or {}
+            local col = cOpts.Default or Theme.Cyan
+
+            local Row = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 38),
+                BackgroundColor3 = Theme.BgElement,
+                Parent = LeftCol
+            })
+            AddCorner(Row, 8)
+            AddStroke(Row, Theme.Border, 1, 0.5)
+
+            Create("TextLabel", {
+                Size = UDim2.new(1, -60, 1, 0),
+                Position = UDim2.fromOffset(12, 0),
+                BackgroundTransparency = 1,
+                Text = cOpts.Name or "Color",
+                TextColor3 = Theme.TextMain,
+                TextSize = 13,
+                Font = Enum.Font.GothamSemibold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Parent = Row
+            })
+
+            local Swatch = Create("TextButton", {
+                Size = UDim2.fromOffset(36, 22),
+                Position = UDim2.new(1, -48, 0.5, -11),
+                BackgroundColor3 = col,
+                Text = "",
+                Parent = Row
+            })
+            AddCorner(Swatch, 6)
+            AddStroke(Swatch, Theme.Border, 1)
+
+            Swatch.MouseButton1Click:Connect(function()
+                OpenColorPickerPopup(Swatch, col, function(newCol)
+                    col = newCol
+                    Swatch.BackgroundColor3 = col
+                    if cOpts.Callback then cOpts.Callback(col) end
+                end)
+            end)
+
+            local CpObj = {}
+            function CpObj:Get() return col end
+            function CpObj:Set(newCol, silent)
+                col = newCol
+                Swatch.BackgroundColor3 = col
+                if not silent and cOpts.Callback then cOpts.Callback(col) end
+            end
+            return CpObj
+        end
+
+        -- 5. KEYBIND (самостоятельная строка)
+        function TabObj:AddKeybind(kOpts)
+            kOpts = kOpts or {}
+            local boundKey = kOpts.Default
+            local listening = false
+
+            local Row = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 38),
+                BackgroundColor3 = Theme.BgElement,
+                Parent = LeftCol
+            })
+            AddCorner(Row, 8)
+            AddStroke(Row, Theme.Border, 1, 0.5)
+
+            Create("TextLabel", {
+                Size = UDim2.new(1, -90, 1, 0),
+                Position = UDim2.fromOffset(12, 0),
+                BackgroundTransparency = 1,
+                Text = kOpts.Name or "Keybind",
+                TextColor3 = Theme.TextMain,
+                TextSize = 13,
+                Font = Enum.Font.GothamSemibold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Parent = Row
+            })
+
+            local KeyBtn = Create("TextButton", {
+                Size = UDim2.fromOffset(74, 24),
+                Position = UDim2.new(1, -86, 0.5, -12),
+                BackgroundColor3 = Theme.BgInput,
+                Text = boundKey and ("[" .. boundKey.Name .. "]") or "[None]",
+                TextColor3 = Theme.Cyan,
+                TextSize = 11,
+                Font = Enum.Font.Code,
+                Parent = Row
+            })
+            AddCorner(KeyBtn, 6)
+            AddStroke(KeyBtn, Theme.Border, 1)
+
+            KeyBtn.MouseButton1Click:Connect(function()
+                listening = true
+                KeyBtn.Text = "[...]"
+            end)
+
+            UserInputService.InputBegan:Connect(function(inp, gp)
+                if listening then
+                    if inp.UserInputType == Enum.UserInputType.Keyboard then
+                        listening = false
+                        if inp.KeyCode == Enum.KeyCode.Escape or inp.KeyCode == Enum.KeyCode.Backspace then
+                            boundKey = nil
+                            KeyBtn.Text = "[None]"
+                        else
+                            boundKey = inp.KeyCode
+                            KeyBtn.Text = "[" .. boundKey.Name .. "]"
+                        end
+                        if kOpts.OnChanged then kOpts.OnChanged(boundKey) end
+                    end
+                    return
+                end
+                if not gp and boundKey and inp.KeyCode == boundKey and kOpts.Callback then
+                    kOpts.Callback(boundKey)
+                end
+            end)
+
+            local KbObj = {}
+            function KbObj:Get() return boundKey end
+            function KbObj:Set(newKey)
+                boundKey = newKey
+                KeyBtn.Text = boundKey and ("[" .. boundKey.Name .. "]") or "[None]"
+            end
+            return KbObj
+        end
+
+        -- 6. TEXTBOX
+        function TabObj:AddTextBox(tbOpts)
+            tbOpts = tbOpts or {}
+            local Row = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 60),
+                BackgroundColor3 = Theme.BgElement,
+                Parent = LeftCol
+            })
+            AddCorner(Row, 8)
+            AddStroke(Row, Theme.Border, 1, 0.5)
+
+            Create("TextLabel", {
+                Size = UDim2.new(1, -24, 0, 18),
+                Position = UDim2.fromOffset(12, 6),
+                BackgroundTransparency = 1,
+                Text = tbOpts.Name or "Input",
+                TextColor3 = Theme.TextMain,
+                TextSize = 12,
+                Font = Enum.Font.GothamSemibold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Parent = Row
+            })
+
+            local Box = Create("TextBox", {
+                Size = UDim2.new(1, -24, 0, 26),
+                Position = UDim2.fromOffset(12, 27),
+                BackgroundColor3 = Theme.BgInput,
+                PlaceholderText = tbOpts.Placeholder or "Enter text...",
+                PlaceholderColor3 = Theme.TextSub,
+                Text = tbOpts.Default or "",
+                TextColor3 = Theme.TextMain,
+                TextSize = 12,
+                Font = Enum.Font.Code,
+                ClearTextOnFocus = false,
+                Parent = Row
+            })
+            AddCorner(Box, 6)
+            AddStroke(Box, Theme.Border, 1)
+
+            Box.FocusLost:Connect(function(enterPressed)
+                if tbOpts.Callback then
+                    tbOpts.Callback(Box.Text, enterPressed)
+                end
+            end)
+
+            local TbObj = {Box = Box}
+            function TbObj:Get() return Box.Text end
+            function TbObj:Set(txt) Box.Text = tostring(txt) end
+            return TbObj
+        end
+
+        -- 7. BUTTON ROW
+        function TabObj:AddButtonRow(buttons)
+            buttons = buttons or {}
+            local Row = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 36),
+                BackgroundTransparency = 1,
+                Parent = LeftCol
+            })
+            Create("UIListLayout", {
+                FillDirection = Enum.FillDirection.Horizontal,
+                Padding = UDim.new(0, 8),
+                Parent = Row
+            })
+
+            local count = math.max(1, #buttons)
+            for _, b in ipairs(buttons) do
+                local btn = Create("TextButton", {
+                    Size = UDim2.new(1 / count, -6, 1, 0),
+                    BackgroundColor3 = b.Primary and Theme.Purple or Theme.BgElement,
+                    Text = b.Name or "Button",
+                    TextColor3 = Theme.TextMain,
+                    TextSize = 12,
+                    Font = Enum.Font.GothamBold,
+                    Parent = Row
+                })
+                AddCorner(btn, 8)
+                AddStroke(btn, b.Primary and Theme.Cyan or Theme.Border, 1)
+                btn.MouseButton1Click:Connect(function()
+                    if b.Callback then b.Callback() end
+                end)
+            end
+        end
+
+        -- 8. ESP PREVIEW (правая колонка)
+        function TabObj:SetupESPPreview()
+            if not RightCol then return nil end
+
+            Create("TextLabel", {
+                Size = UDim2.new(1, -20, 0, 28),
+                Position = UDim2.fromOffset(10, 8),
+                BackgroundTransparency = 1,
+                Text = "⌖  ESP Preview",
+                TextColor3 = Theme.Cyan,
+                TextSize = 14,
+                Font = Enum.Font.GothamBold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Parent = RightCol
+            })
+
+            local Canvas = Create("Frame", {
+                Size = UDim2.new(1, -20, 1, -46),
+                Position = UDim2.fromOffset(10, 38),
+                BackgroundColor3 = Theme.BgInput,
+                ClipsDescendants = true,
+                Parent = RightCol
+            })
+            AddCorner(Canvas, 8)
+            AddStroke(Canvas, Theme.Border, 1, 0.5)
+
+            local Dummy = Create("Frame", {
+                Size = UDim2.fromOffset(96, 168),
+                Position = UDim2.fromScale(0.5, 0.5),
+                AnchorPoint = Vector2.new(0.5, 0.5),
+                BackgroundTransparency = 1,
+                Parent = Canvas
+            })
+
+            -- Силуэт персонажа
+            local Head = Create("Frame", {
+                Size = UDim2.fromOffset(26, 26),
+                Position = UDim2.fromOffset(35, 10),
+                BackgroundColor3 = Color3.fromRGB(55, 50, 85),
+                Parent = Dummy
+            })
+            AddCorner(Head, 6)
+
+            local Torso = Create("Frame", {
+                Size = UDim2.fromOffset(42, 56),
+                Position = UDim2.fromOffset(27, 40),
+                BackgroundColor3 = Color3.fromRGB(55, 50, 85),
+                Parent = Dummy
+            })
+            AddCorner(Torso, 6)
+
+            local LArm = Create("Frame", {
+                Size = UDim2.fromOffset(14, 52),
+                Position = UDim2.fromOffset(10, 40),
+                BackgroundColor3 = Color3.fromRGB(55, 50, 85),
+                Parent = Dummy
+            })
+            AddCorner(LArm, 4)
+
+            local RArm = Create("Frame", {
+                Size = UDim2.fromOffset(14, 52),
+                Position = UDim2.fromOffset(72, 40),
+                BackgroundColor3 = Color3.fromRGB(55, 50, 85),
+                Parent = Dummy
+            })
+            AddCorner(RArm, 4)
+
+            local LLeg = Create("Frame", {
+                Size = UDim2.fromOffset(18, 58),
+                Position = UDim2.fromOffset(27, 100),
+                BackgroundColor3 = Color3.fromRGB(55, 50, 85),
+                Parent = Dummy
+            })
+            AddCorner(LLeg, 4)
+
+            local RLeg = Create("Frame", {
+                Size = UDim2.fromOffset(18, 58),
+                Position = UDim2.fromOffset(51, 100),
+                BackgroundColor3 = Color3.fromRGB(55, 50, 85),
+                Parent = Dummy
+            })
+            AddCorner(RLeg, 4)
+
+            local ChamsParts = {Head, Torso, LArm, RArm, LLeg, RLeg}
+
+            -- Full Box
+            local BoxFrame = Create("Frame", {
+                Size = UDim2.fromOffset(96, 168),
+                BackgroundTransparency = 1,
+                Visible = false,
+                Parent = Dummy
+            })
+            local BoxStroke = AddStroke(BoxFrame, Theme.Cyan, 1.5)
+
+            -- Box Corners
+            local CornerLines = {}
+            local cornerCoords = {
+                {0, 0, 22, 2}, {0, 0, 2, 28},
+                {74, 0, 22, 2}, {94, 0, 2, 28},
+                {0, 166, 22, 2}, {0, 140, 2, 28},
+                {74, 166, 22, 2}, {94, 140, 2, 28},
+            }
+            for i, d in ipairs(cornerCoords) do
+                CornerLines[i] = Create("Frame", {
+                    Position = UDim2.fromOffset(d[1], d[2]),
+                    Size = UDim2.fromOffset(d[3], d[4]),
+                    BackgroundColor3 = Theme.Cyan,
+                    BorderSizePixel = 0,
+                    Visible = true,
+                    Parent = Dummy
+                })
+            end
+
+            -- Name
+            local NameLbl = Create("TextLabel", {
+                Size = UDim2.fromOffset(160, 16),
+                Position = UDim2.fromOffset(-32, -20),
+                BackgroundTransparency = 1,
+                Text = "Player [24m]",
+                TextColor3 = Theme.TextMain,
+                TextSize = 12,
+                Font = Enum.Font.Code,
+                Parent = Dummy
+            })
+
+            -- Health Bar + Health Text
+            local HealthBg = Create("Frame", {
+                Size = UDim2.fromOffset(4, 168),
+                Position = UDim2.fromOffset(-8, 0),
+                BackgroundColor3 = Color3.fromRGB(20, 20, 25),
+                BorderSizePixel = 0,
+                Parent = Dummy
+            })
+            Create("Frame", {
+                Size = UDim2.new(1, 0, 0.85, 0),
+                Position = UDim2.new(0, 0, 0.15, 0),
+                BackgroundColor3 = Theme.Green,
+                BorderSizePixel = 0,
+                Parent = HealthBg
+            })
+
+            local HealthTxt = Create("TextLabel", {
+                Size = UDim2.fromOffset(50, 14),
+                Position = UDim2.fromOffset(-60, 0),
+                BackgroundTransparency = 1,
+                Text = "85 HP",
+                TextColor3 = Theme.Green,
+                TextSize = 10,
+                Font = Enum.Font.Code,
+                TextXAlignment = Enum.TextXAlignment.Right,
+                Parent = Dummy
+            })
+
+            -- Tracer
+            local TracerLine = Create("Frame", {
+                Size = UDim2.fromOffset(2, 65),
+                Position = UDim2.new(0.5, -1, 1, 4),
+                BackgroundColor3 = Theme.Cyan,
+                BorderSizePixel = 0,
+                Parent = Dummy
+            })
+
+            local boxEnabled = true
+            local boxStyle = "Corners"
+
+            local function RefreshBox()
+                BoxFrame.Visible = boxEnabled and (boxStyle == "Full")
+                local showCorners = boxEnabled and (boxStyle == "Corners")
+                for _, c in ipairs(CornerLines) do
+                    c.Visible = showCorners
+                end
+            end
+
+            local Preview = {}
+            function Preview:SetBoxVisible(v) boxEnabled = v; RefreshBox() end
+            function Preview:SetBoxStyle(style) boxStyle = style; RefreshBox() end
+            function Preview:SetBoxColor(c)
+                BoxStroke.Color = c
+                for _, l in ipairs(CornerLines) do l.BackgroundColor3 = c end
+            end
+            function Preview:SetTracerVisible(v) TracerLine.Visible = v end
+            function Preview:SetTracerColor(c) TracerLine.BackgroundColor3 = c end
+            function Preview:SetNameVisible(v) NameLbl.Visible = v end
+            function Preview:SetNameColor(c) NameLbl.TextColor3 = c end
+            function Preview:SetHealthBarVisible(v) HealthBg.Visible = v end
+            function Preview:SetHealthTextVisible(v) HealthTxt.Visible = v end
+            function Preview:SetHealthTextColor(c) HealthTxt.TextColor3 = c end
+            function Preview:SetChamsVisible(v, c)
+                local col = v and (c or Theme.Pink) or Color3.fromRGB(55, 50, 85)
+                for _, p in ipairs(ChamsParts) do
+                    p.BackgroundColor3 = col
+                end
+            end
+
+            RefreshBox()
+            return Preview
+        end
+
+        return TabObj
+    end
+
+    -- ============================================================
+    -- Встроенный модуль ESP: LolLib.Add.ESP(Window, opts)
+    -- ============================================================
+    function WindowObj:AddESPTab(opts)
+        return LolLib.Add.ESP(WindowObj, opts)
+    end
+
+    return WindowObj
+end
+
+function LolLib.Add.ESP(Window, opts)
+    opts = opts or {}
+    local EspTab = Window:AddTab(opts.Title or "ESP", opts.Icon or "⌖")
+    local Preview = EspTab:SetupESPPreview()
+
+    local State = {
+        Enabled = opts.DefaultEnabled or false,
+        Boxes = true,
+        BoxStyle = "Corners", -- "Corners" | "Full"
+        Tracers = true,
+        Names = true,
+        HealthBar = true,
+        HealthText = true,
+        Chams = false,
+        TeamCheck = true,
+        MaxDistance = 500,
+        TracerOrigin = "Bottom", -- "Bottom" | "Center"
+
+        ItemESP = false,
+        ItemMaxDistance = 300,
+        ItemFolders = opts.ItemFolders or {workspace},
+
+        BoxColor = Theme.Cyan,
+        TracerColor = Theme.Cyan,
+        NameColor = Theme.TextMain,
+        HealthTextColor = Theme.Green,
+        ChamsColor = Theme.Pink,
+        ItemColor = Theme.Gold,
+    }
+
+    local EspFolder = Create("Folder", {Name = "ESP_Layer", Parent = Window.ScreenGui})
+    local ItemFolder = Create("Folder", {Name = "ItemESP_Layer", Parent = Window.ScreenGui})
+    local EspObjects = {}
+    local ItemObjects = {}
+
+    local function CreateCorners(parent, color)
+        local corners = {}
+        for i = 1, 8 do
+            corners[i] = Create("Frame", {
+                Parent = parent,
+                BackgroundColor3 = color,
+                BorderSizePixel = 0,
+                Visible = false
+            })
+        end
+        return corners
+    end
+
+    local function UpdateCorners(corners, x, y, w, h, color, visible)
+        local lenX = math.max(4, math.floor(w * 0.28))
+        local lenY = math.max(4, math.floor(h * 0.22))
+        local t = 2
+        local coords = {
+            {x, y, lenX, t},
+            {x, y, t, lenY},
+            {x + w - lenX, y, lenX, t},
+            {x + w - t, y, t, lenY},
+            {x, y + h - t, lenX, t},
+            {x, y + h - lenY, t, lenY},
+            {x + w - lenX, y + h - t, lenX, t},
+            {x + w - t, y + h - lenY, t, lenY},
+        }
+        for i = 1, 8 do
+            local c = corners[i]
+            local d = coords[i]
+            c.Visible = visible
+            if visible then
+                c.Position = UDim2.fromOffset(d[1], d[2])
+                c.Size = UDim2.fromOffset(d[3], d[4])
+                c.BackgroundColor3 = color
+            end
+        end
+    end
+
+    local function ClearPlayerESP(player)
+        local obj = EspObjects[player]
+        if obj then
+            if obj.Root then obj.Root:Destroy() end
+            if obj.Highlight then obj.Highlight:Destroy() end
+            EspObjects[player] = nil
+        end
+    end
+
+    local function CreatePlayerESP(player)
+        ClearPlayerESP(player)
+        local Root = Create("Frame", {
+            Parent = EspFolder,
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Visible = false
+        })
+
+        local Box = Create("Frame", {Parent = Root, BackgroundTransparency = 1})
+        local BoxStroke = AddStroke(Box, State.BoxColor, 1.5)
+        local Corners = CreateCorners(Root, State.BoxColor)
+
+        local HealthBg = Create("Frame", {
+            Parent = Root,
+            BackgroundColor3 = Color3.fromRGB(20, 20, 25),
+            BorderSizePixel = 0
+        })
+        local HealthFill = Create("Frame", {
+            Parent = HealthBg,
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Theme.Green,
+            BorderSizePixel = 0
+        })
+
+        local NameTag = Create("TextLabel", {
+            Parent = Root,
+            BackgroundTransparency = 1,
+            TextColor3 = State.NameColor,
+            TextStrokeTransparency = 0.4,
+            TextSize = 12,
+            Font = Enum.Font.Code
+        })
+
+        local HealthTextTag = Create("TextLabel", {
+            Parent = Root,
+            BackgroundTransparency = 1,
+            TextColor3 = State.HealthTextColor,
+            TextStrokeTransparency = 0.4,
+            TextSize = 11,
+            Font = Enum.Font.Code
+        })
+
+        local Tracer = Create("Frame", {
+            Parent = Root,
+            AnchorPoint = Vector2.new(0.5, 0.5),
+            BorderSizePixel = 0,
+            BackgroundColor3 = State.TracerColor
+        })
+
+        EspObjects[player] = {
+            Root = Root,
+            Box = Box,
+            BoxStroke = BoxStroke,
+            Corners = Corners,
+            HealthBg = HealthBg,
+            HealthFill = HealthFill,
+            NameTag = NameTag,
+            HealthTextTag = HealthTextTag,
+            Tracer = Tracer,
+            Highlight = nil
+        }
+    end
+
+    Players.PlayerRemoving:Connect(ClearPlayerESP)
+
+    -- Item ESP
+    local function IsItemInstance(inst)
+        if opts.ItemFilter then return opts.ItemFilter(inst) end
+        if inst:IsA("Tool") and not Players:GetPlayerFromCharacter(inst.Parent) then
+            return true
+        end
+        return false
+    end
+
+    local function GetItemPosition(inst)
+        if inst:IsA("BasePart") then return inst.Position end
+        if inst:IsA("Model") then
+            return inst.PrimaryPart and inst.PrimaryPart.Position or inst:GetPivot().Position
+        end
+        if inst:IsA("Tool") then
+            local handle = inst:FindFirstChild("Handle") or inst:FindFirstChildWhichIsA("BasePart")
+            return handle and handle.Position
+        end
+        return nil
+    end
+
+    local function RefreshItemList()
+        local found = {}
+        for _, folder in ipairs(State.ItemFolders) do
+            if folder and folder.Parent then
+                for _, inst in ipairs(folder:GetChildren()) do
+                    if IsItemInstance(inst) then
+                        found[inst] = true
+                        if not ItemObjects[inst] then
+                            ItemObjects[inst] = Create("TextLabel", {
+                                Parent = ItemFolder,
+                                Size = UDim2.fromOffset(200, 16),
+                                AnchorPoint = Vector2.new(0.5, 0.5),
+                                BackgroundTransparency = 1,
+                                TextColor3 = State.ItemColor,
+                                TextStrokeTransparency = 0.4,
+                                TextSize = 12,
+                                Font = Enum.Font.Code,
+                                Visible = false
+                            })
+                        end
+                    end
+                end
+            end
+        end
+        for inst, lbl in pairs(ItemObjects) do
+            if not found[inst] or not inst.Parent then
+                lbl:Destroy()
+                ItemObjects[inst] = nil
+            end
+        end
+    end
+
+    task.spawn(function()
+        while Window.ScreenGui.Parent do
+            if State.Enabled and State.ItemESP then
+                RefreshItemList()
+            end
+            task.wait(1)
+        end
+    end)
+
+    -- Главный цикл отрисовки ESP
+    local RenderConn = RunService.RenderStepped:Connect(function()
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local vp = cam.ViewportSize
+
+        -- Отрисовка игроков
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer then
+                if not EspObjects[player] then
+                    CreatePlayerESP(player)
+                end
+                local obj = EspObjects[player]
+                local char = player.Character
+                local hrp = char and char:FindFirstChild("HumanoidRootPart")
+                local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+                local teamOk = (not State.TeamCheck) or (player.Team ~= LocalPlayer.Team) or (player.Team == nil)
+                local valid = State.Enabled and teamOk and char and hrp and hum and hum.Health > 0
+
+                if valid then
+                    local dist = (cam.CFrame.Position - hrp.Position).Magnitude
+                    if dist <= State.MaxDistance then
+                        local pos, onScreen = cam:WorldToViewportPoint(hrp.Position)
+                        if onScreen and pos.Z > 0 then
+                            local topPos = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 3, 0))
+                            local botPos = cam:WorldToViewportPoint(hrp.Position - Vector3.new(0, 3.2, 0))
+                            local h = math.max(12, math.abs(botPos.Y - topPos.Y))
+                            local w = h * 0.55
+                            local x = pos.X - w / 2
+                            local y = topPos.Y
+
+                            obj.Root.Visible = true
+
+                            -- Box / Box Corners
+                            local showFull = State.Boxes and State.BoxStyle == "Full"
+                            local showCorners = State.Boxes and State.BoxStyle == "Corners"
+
+                            obj.Box.Visible = showFull
+                            obj.Box.Position = UDim2.fromOffset(x, y)
+                            obj.Box.Size = UDim2.fromOffset(w, h)
+                            obj.BoxStroke.Color = State.BoxColor
+
+                            UpdateCorners(obj.Corners, x, y, w, h, State.BoxColor, showCorners)
+
+                            -- Name
+                            obj.NameTag.Visible = State.Names
+                            if State.Names then
+                                obj.NameTag.Position = UDim2.fromOffset(x + w / 2 - 80, y - 16)
+                                obj.NameTag.Size = UDim2.fromOffset(160, 14)
+                                obj.NameTag.TextColor3 = State.NameColor
+                                obj.NameTag.Text = string.format("%s [%dm]", player.DisplayName, math.floor(dist))
+                            end
+
+                            -- Health Bar
+                            local hpPct = math.clamp(hum.Health / math.max(1, hum.MaxHealth), 0, 1)
+                            obj.HealthBg.Visible = State.HealthBar
+                            if State.HealthBar then
+                                obj.HealthBg.Position = UDim2.fromOffset(x - 6, y)
+                                obj.HealthBg.Size = UDim2.fromOffset(3, h)
+                                obj.HealthFill.Position = UDim2.new(0, 0, 1 - hpPct, 0)
+                                obj.HealthFill.Size = UDim2.new(1, 0, hpPct, 0)
+                                obj.HealthFill.BackgroundColor3 = Color3.fromRGB(
+                                    math.floor(255 * (1 - hpPct)),
+                                    math.floor(255 * hpPct),
+                                    80
+                                )
+                            end
+
+                            -- Health Text
+                            obj.HealthTextTag.Visible = State.HealthText
+                            if State.HealthText then
+                                obj.HealthTextTag.Position = UDim2.fromOffset(x + w / 2 - 40, y + h + 2)
+                                obj.HealthTextTag.Size = UDim2.fromOffset(80, 14)
+                                obj.HealthTextTag.TextColor3 = State.HealthTextColor
+                                obj.HealthTextTag.Text = string.format("%d/%d HP", math.floor(hum.Health), math.floor(hum.MaxHealth))
+                            end
+
+                            -- Tracer
+                            obj.Tracer.Visible = State.Tracers
+                            if State.Tracers then
+                                local origin = (State.TracerOrigin == "Center")
+                                    and Vector2.new(vp.X / 2, vp.Y / 2)
+                                    or Vector2.new(vp.X / 2, vp.Y)
+                                local target = Vector2.new(pos.X, y + h)
+                                local diff = target - origin
+                                local mid = (origin + target) / 2
+                                obj.Tracer.Position = UDim2.fromOffset(mid.X, mid.Y)
+                                obj.Tracer.Size = UDim2.fromOffset(diff.Magnitude, 1.5)
+                                obj.Tracer.Rotation = math.deg(math.atan2(diff.Y, diff.X))
+                                obj.Tracer.BackgroundColor3 = State.TracerColor
+                            end
+                        else
+                            obj.Root.Visible = false
+                        end
+
+                        -- Chams / Highlight
+                        if State.Chams then
+                            if not obj.Highlight or obj.Highlight.Parent ~= char then
+                                if obj.Highlight then obj.Highlight:Destroy() end
+                                obj.Highlight = Create("Highlight", {
+                                    FillColor = State.ChamsColor,
+                                    OutlineColor = State.ChamsColor,
+                                    FillTransparency = 0.5,
+                                    OutlineTransparency = 0,
+                                    Parent = char
+                                })
+                            else
+                                obj.Highlight.FillColor = State.ChamsColor
+                                obj.Highlight.OutlineColor = State.ChamsColor
+                            end
+                        elseif obj.Highlight then
+                            obj.Highlight:Destroy()
+                            obj.Highlight = nil
+                        end
+                    else
+                        obj.Root.Visible = false
+                        if obj.Highlight then obj.Highlight:Destroy(); obj.Highlight = nil end
+                    end
+                else
+                    obj.Root.Visible = false
+                    if obj.Highlight then obj.Highlight:Destroy(); obj.Highlight = nil end
+                end
+            end
+        end
+
+        -- Отрисовка Item ESP
+        for inst, lbl in pairs(ItemObjects) do
+            if State.Enabled and State.ItemESP and inst.Parent then
+                local itemPos = GetItemPosition(inst)
+                if itemPos then
+                    local dist = (cam.CFrame.Position - itemPos).Magnitude
+                    if dist <= State.ItemMaxDistance then
+                        local pos, onScreen = cam:WorldToViewportPoint(itemPos)
+                        if onScreen and pos.Z > 0 then
+                            lbl.Visible = true
+                            lbl.Position = UDim2.fromOffset(pos.X, pos.Y)
+                            lbl.TextColor3 = State.ItemColor
+                            lbl.Text = string.format("[%s] %dm", inst.Name, math.floor(dist))
+                        else
+                            lbl.Visible = false
+                        end
+                    else
+                        lbl.Visible = false
+                    end
+                else
+                    lbl.Visible = false
+                end
+            else
+                lbl.Visible = false
+            end
+        end
+    end)
+
+    Window.ScreenGui.Destroying:Connect(function()
+        if RenderConn then RenderConn:Disconnect() end
+        for p in pairs(EspObjects) do ClearPlayerESP(p) end
+    end)
+
+    -- Элементы управления в левой колонке вкладки ESP
+    local MasterToggle = EspTab:AddToggle({
+        Name = "Enable ESP",
+        Default = State.Enabled,
+        Callback = function(v)
+            State.Enabled = v
+            Window:Notify({
+                Title = v and "ESP Enabled" or "ESP Disabled",
+                Content = v and "Отрисовка ESP включена" or "Отрисовка ESP выключена",
+                Duration = 2
+            })
+        end
+    })
+    MasterToggle:AddKeybind({Default = opts.ToggleKey or Enum.KeyCode.X})
+
+    local BoxToggle = EspTab:AddToggle({
+        Name = "Box ESP",
+        Default = State.Boxes,
+        Callback = function(v)
+            State.Boxes = v
+            if Preview then Preview:SetBoxVisible(v) end
+        end
+    })
+    BoxToggle:AddColorPicker({
+        Default = State.BoxColor,
+        Callback = function(c)
+            State.BoxColor = c
+            if Preview then Preview:SetBoxColor(c) end
+        end
+    })
+
+    EspTab:AddDropdown({
+        Name = "Box Style",
+        Options = {"Corners", "Full"},
+        Default = State.BoxStyle,
+        Callback = function(v)
+            State.BoxStyle = v
+            if Preview then Preview:SetBoxStyle(v) end
+        end
+    })
+
+    local TracerToggle = EspTab:AddToggle({
+        Name = "Tracers",
+        Default = State.Tracers,
+        Callback = function(v)
+            State.Tracers = v
+            if Preview then Preview:SetTracerVisible(v) end
+        end
+    })
+    TracerToggle:AddColorPicker({
+        Default = State.TracerColor,
+        Callback = function(c)
+            State.TracerColor = c
+            if Preview then Preview:SetTracerColor(c) end
+        end
+    })
+
+    EspTab:AddDropdown({
+        Name = "Tracer Origin",
+        Options = {"Bottom", "Center"},
+        Default = State.TracerOrigin,
+        Callback = function(v) State.TracerOrigin = v end
+    })
+
+    local NameToggle = EspTab:AddToggle({
+        Name = "Names",
+        Default = State.Names,
+        Callback = function(v)
+            State.Names = v
+            if Preview then Preview:SetNameVisible(v) end
+        end
+    })
+    NameToggle:AddColorPicker({
+        Default = State.NameColor,
+        Callback = function(c)
+            State.NameColor = c
+            if Preview then Preview:SetNameColor(c) end
+        end
+    })
+
+    EspTab:AddToggle({
+        Name = "Health Bar",
+        Default = State.HealthBar,
+        Callback = function(v)
+            State.HealthBar = v
+            if Preview then Preview:SetHealthBarVisible(v) end
+        end
+    })
+
+    local HpTextToggle = EspTab:AddToggle({
+        Name = "Health Text",
+        Default = State.HealthText,
+        Callback = function(v)
+            State.HealthText = v
+            if Preview then Preview:SetHealthTextVisible(v) end
+        end
+    })
+    HpTextToggle:AddColorPicker({
+        Default = State.HealthTextColor,
+        Callback = function(c)
+            State.HealthTextColor = c
+            if Preview then Preview:SetHealthTextColor(c) end
+        end
+    })
+
+    local ChamsToggle = EspTab:AddToggle({
+        Name = "Chams / Highlight",
+        Default = State.Chams,
+        Callback = function(v)
+            State.Chams = v
+            if Preview then Preview:SetChamsVisible(v, State.ChamsColor) end
+        end
+    })
+    ChamsToggle:AddKeybind({Default = nil})
+    ChamsToggle:AddColorPicker({
+        Default = State.ChamsColor,
+        Callback = function(c)
+            State.ChamsColor = c
+            if Preview then Preview:SetChamsVisible(State.Chams, c) end
+        end
+    })
+
+    EspTab:AddToggle({
+        Name = "Team Check",
+        Default = State.TeamCheck,
+        Callback = function(v) State.TeamCheck = v end
+    })
+
+    EspTab:AddSlider({
+        Name = "Max Distance",
+        Min = 50,
+        Max = 2000,
+        Default = State.MaxDistance,
+        Suffix = "m",
+        Callback = function(v) State.MaxDistance = v end
+    })
+
+    local ItemToggle = EspTab:AddToggle({
+        Name = "Item ESP",
+        Default = State.ItemESP,
+        Callback = function(v)
+            State.ItemESP = v
+            if v then RefreshItemList() end
+        end
+    })
+    ItemToggle:AddKeybind({Default = nil})
+    ItemToggle:AddColorPicker({
+        Default = State.ItemColor,
+        Callback = function(c) State.ItemColor = c end
+    })
+
+    EspTab:AddSlider({
+        Name = "Item Max Distance",
+        Min = 50,
+        Max = 1000,
+        Default = State.ItemMaxDistance,
+        Suffix = "m",
+        Callback = function(v) State.ItemMaxDistance = v end
+    })
+
+    return {
+        Tab = EspTab,
+        State = State,
+        Preview = Preview
+    }
+end
+
+return LolLib
