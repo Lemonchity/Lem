@@ -852,6 +852,7 @@ function LolLib:CreateWindow(config)
         end)
 
         local TabObj = {}
+        local ActiveCol = LeftCol
 
         -- 1. TOGGLE (с поддержкой AddColorPicker и AddKeybind)
         function TabObj:AddToggle(tOpts)
@@ -861,7 +862,7 @@ function LolLib:CreateWindow(config)
             local Row = Create("Frame", {
                 Size = UDim2.new(1, 0, 0, 38),
                 BackgroundColor3 = Theme.BgElement,
-                Parent = LeftCol
+                Parent = ActiveCol
             })
             AddCorner(Row, 8)
             AddStroke(Row, Theme.Border, 1, 0.5)
@@ -1037,7 +1038,7 @@ function LolLib:CreateWindow(config)
             local Box = Create("Frame", {
                 Size = UDim2.new(1, 0, 0, 52),
                 BackgroundColor3 = Theme.BgElement,
-                Parent = LeftCol
+                Parent = ActiveCol
             })
             AddCorner(Box, 8)
             AddStroke(Box, Theme.Border, 1, 0.5)
@@ -1135,7 +1136,7 @@ function LolLib:CreateWindow(config)
                 Size = UDim2.new(1, 0, 0, 38),
                 BackgroundColor3 = Theme.BgElement,
                 ClipsDescendants = true,
-                Parent = LeftCol
+                Parent = ActiveCol
             })
             AddCorner(Container, 8)
             AddStroke(Container, Theme.Border, 1, 0.5)
@@ -1224,7 +1225,7 @@ function LolLib:CreateWindow(config)
             local Row = Create("Frame", {
                 Size = UDim2.new(1, 0, 0, 38),
                 BackgroundColor3 = Theme.BgElement,
-                Parent = LeftCol
+                Parent = ActiveCol
             })
             AddCorner(Row, 8)
             AddStroke(Row, Theme.Border, 1, 0.5)
@@ -1278,7 +1279,7 @@ function LolLib:CreateWindow(config)
             local Row = Create("Frame", {
                 Size = UDim2.new(1, 0, 0, 38),
                 BackgroundColor3 = Theme.BgElement,
-                Parent = LeftCol
+                Parent = ActiveCol
             })
             AddCorner(Row, 8)
             AddStroke(Row, Theme.Border, 1, 0.5)
@@ -1348,7 +1349,7 @@ function LolLib:CreateWindow(config)
             local Row = Create("Frame", {
                 Size = UDim2.new(1, 0, 0, 60),
                 BackgroundColor3 = Theme.BgElement,
-                Parent = LeftCol
+                Parent = ActiveCol
             })
             AddCorner(Row, 8)
             AddStroke(Row, Theme.Border, 1, 0.5)
@@ -1399,7 +1400,7 @@ function LolLib:CreateWindow(config)
             local Row = Create("Frame", {
                 Size = UDim2.new(1, 0, 0, 36),
                 BackgroundTransparency = 1,
-                Parent = LeftCol
+                Parent = ActiveCol
             })
             Create("UIListLayout", {
                 FillDirection = Enum.FillDirection.Horizontal,
@@ -1624,7 +1625,167 @@ function LolLib:CreateWindow(config)
             return Preview
         end
 
-        return TabObj
+        
+        -- ════════════════════════════════════════════════════════
+        -- GROUPBOX (LeftGroupbox / RightGroupbox)
+        -- ════════════════════════════════════════════════════════
+        TabObj.Page = Page
+
+        local function RightHolder()
+            if not RightCol then return nil end
+            if not TabObj._RightHolder then
+                local holder = Create("ScrollingFrame", {
+                    Size = UDim2.fromScale(1, 1),
+                    BackgroundTransparency = 1,
+                    BorderSizePixel = 0,
+                    ScrollBarThickness = 4,
+                    ScrollBarImageColor3 = Theme.Purple,
+                    CanvasSize = UDim2.new(0, 0, 0, 0),
+                    AutomaticCanvasSize = Enum.AutomaticSize.Y,
+                    Parent = RightCol
+                })
+                Create("UIListLayout", {
+                    Padding = UDim.new(0, 8),
+                    SortOrder = Enum.SortOrder.LayoutOrder,
+                    Parent = holder
+                })
+                Create("UIPadding", {
+                    PaddingTop = UDim.new(0, 10),
+                    PaddingBottom = UDim.new(0, 10),
+                    PaddingLeft = UDim.new(0, 10),
+                    PaddingRight = UDim.new(0, 10),
+                    Parent = holder
+                })
+                TabObj._RightHolder = holder
+            end
+            return TabObj._RightHolder
+        end
+
+        function TabObj:AddGroupbox(gOpts)
+            gOpts = gOpts or {}
+            local side = gOpts.Side or "Left"
+            local parent = LeftCol
+            if side == "Right" and RightCol then
+                parent = RightHolder()
+            end
+
+            local Box = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundColor3 = Theme.BgElement,
+                BackgroundTransparency = 0.35,
+                Parent = parent
+            })
+            AddCorner(Box, 10)
+            AddStroke(Box, Theme.Border, 1, 0.45)
+
+            Create("UIListLayout", {
+                Padding = UDim.new(0, 6),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Parent = Box
+            })
+            Create("UIPadding", {
+                PaddingTop = UDim.new(0, 8),
+                PaddingBottom = UDim.new(0, 10),
+                PaddingLeft = UDim.new(0, 8),
+                PaddingRight = UDim.new(0, 8),
+                Parent = Box
+            })
+
+            local Title = Create("TextLabel", {
+                Size = UDim2.new(1, 0, 0, 22),
+                BackgroundTransparency = 1,
+                Text = gOpts.Name or "Group",
+                TextColor3 = Theme.Cyan,
+                TextSize = 14,
+                Font = Enum.Font.GothamBold,
+                TextXAlignment = Enum.TextXAlignment.Left,
+                Parent = Box
+            })
+
+            local Inner = Create("Frame", {
+                Size = UDim2.new(1, 0, 0, 0),
+                AutomaticSize = Enum.AutomaticSize.Y,
+                BackgroundTransparency = 1,
+                Parent = Box
+            })
+            Create("UIListLayout", {
+                Padding = UDim.new(0, 8),
+                SortOrder = Enum.SortOrder.LayoutOrder,
+                Parent = Inner
+            })
+
+            local G = {}
+            G.Frame = Box
+            G.Inner = Inner
+            G.Name = gOpts.Name
+            G.Side = side
+
+            local function route(method, opts)
+                local prev = ActiveCol
+                ActiveCol = Inner
+                local ok, res = pcall(function()
+                    return TabObj[method](TabObj, opts)
+                end)
+                ActiveCol = prev
+                if not ok then
+                    warn("[UI19 Groupbox " .. tostring(gOpts.Name) .. "] " .. tostring(method) .. ": " .. tostring(res))
+                end
+                return res
+            end
+
+            function G:Toggle(o) return route("AddToggle", o) end
+            function G:Slider(o) return route("AddSlider", o) end
+            function G:Dropdown(o) return route("AddDropdown", o) end
+            function G:ColorPicker(o) return route("AddColorPicker", o) end
+            function G:Keybind(o) return route("AddKeybind", o) end
+            function G:Textbox(o) return route("AddTextBox", o) end
+            function G:Button(o)
+                if o and o[1] then return route("AddButtonRow", o) end
+                return route("AddButtonRow", { o or {} })
+            end
+            G.AddToggle = G.Toggle
+            G.AddSlider = G.Slider
+            G.AddDropdown = G.Dropdown
+            G.AddColorPicker = G.ColorPicker
+            G.AddKeybind = G.Keybind
+            G.AddTextBox = G.Textbox
+            G.AddButton = G.Button
+            G.TextBox = G.Textbox
+
+            function G:Label(text)
+                local L = Create("TextLabel", {
+                    Size = UDim2.new(1, 0, 0, 20),
+                    BackgroundTransparency = 1,
+                    Text = tostring(text or ""),
+                    TextColor3 = Theme.TextSub,
+                    TextSize = 12,
+                    Font = Enum.Font.GothamSemibold,
+                    TextXAlignment = Enum.TextXAlignment.Left,
+                    Parent = Inner
+                })
+                local LO = {}
+                function LO:SetText(t) L.Text = tostring(t or "") end
+                function LO:SetColor(c) L.TextColor3 = c end
+                return LO
+            end
+
+            function G:SetTitle(t) Title.Text = tostring(t or "") end
+
+            TabObj._Groups = TabObj._Groups or {}
+            table.insert(TabObj._Groups, G)
+            return G
+        end
+
+        function TabObj:AddLeftGroupbox(name)
+            return TabObj:AddGroupbox({ Name = name, Side = "Left" })
+        end
+
+        function TabObj:AddRightGroupbox(name)
+            return TabObj:AddGroupbox({ Name = name, Side = "Right" })
+        end
+
+return TabObj
     end
 
     -- ============================================================
